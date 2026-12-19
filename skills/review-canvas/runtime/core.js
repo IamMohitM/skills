@@ -359,6 +359,95 @@
     } catch (_) {}
   };
 
+  const THEME_STORAGE_KEY = "review-canvas::theme";
+  const THEME_MODES = ["system", "light", "dark"];
+  const THEME_PALETTES = [
+    {
+      id: "paper",
+      label: "Warm Paper",
+      note: "Alabaster & terracotta",
+      lightSwatch: ["#FAF8F5", "#E3DCD2", "#B84A27"],
+      darkSwatch: ["#151311", "#3B342D", "#E07A55"],
+    },
+    {
+      id: "ink",
+      label: "Studio Ink",
+      note: "Gallery monochrome",
+      lightSwatch: ["#FAFAFA", "#E4E4E7", "#18181B"],
+      darkSwatch: ["#0C0C0E", "#2D2D34", "#F4F4F5"],
+    },
+    {
+      id: "sage",
+      label: "Sage",
+      note: "Botanical mineral",
+      lightSwatch: ["#F5F7F5", "#D8E2DA", "#2D6A4F"],
+      darkSwatch: ["#101613", "#2D3D34", "#5CC492"],
+    },
+    {
+      id: "rose",
+      label: "Rose",
+      note: "Porcelain & berry",
+      lightSwatch: ["#FBF7F8", "#E9DBE0", "#B83254"],
+      darkSwatch: ["#161114", "#3F2F37", "#F27495"],
+    },
+    {
+      id: "amber",
+      label: "Amber",
+      note: "Parchment & ochre",
+      lightSwatch: ["#FBF9F4", "#E6DCC7", "#A85208"],
+      darkSwatch: ["#16130E", "#423626", "#F2A93B"],
+    },
+    {
+      id: "indigo",
+      label: "Indigo",
+      note: "Studio mist & ink",
+      lightSwatch: ["#F7F8FC", "#DCE1F0", "#4338CA"],
+      darkSwatch: ["#0E111A", "#2E3650", "#8B95FA"],
+    },
+  ];
+  const VALID_PALETTE_IDS = new Set(THEME_PALETTES.map((t) => t.id));
+
+  const normalizeThemePrefs = (raw, defaults = {}) => {
+    const defMode = THEME_MODES.includes(defaults.mode) ? defaults.mode : "system";
+    const defPalette = VALID_PALETTE_IDS.has(defaults.palette) ? defaults.palette : "paper";
+    if (!raw || typeof raw !== "object") {
+      return { mode: defMode, palette: defPalette, custom: false };
+    }
+    const mode = THEME_MODES.includes(raw.mode) ? raw.mode : defMode;
+    const palette = VALID_PALETTE_IDS.has(raw.palette) ? raw.palette : defPalette;
+    const custom = Boolean(raw.custom);
+    return { mode, palette, custom };
+  };
+
+  const resolveThemeMode = (mode, prefersDark = false) => {
+    if (mode === "light" || mode === "dark") return mode;
+    return prefersDark ? "dark" : "light";
+  };
+
+  const loadThemePrefs = (storageKey = THEME_STORAGE_KEY, defaults = {}) => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return normalizeThemePrefs(parsed, defaults);
+      }
+    } catch (_) {}
+    return normalizeThemePrefs(null, defaults);
+  };
+
+  const saveThemePrefs = (storageKey = THEME_STORAGE_KEY, prefs = {}) => {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(normalizeThemePrefs(prefs)));
+    } catch (_) {}
+  };
+
+  const clearThemePrefs = (storageKey = THEME_STORAGE_KEY) => {
+    try {
+      localStorage.removeItem(storageKey);
+    } catch (_) {}
+  };
+
+
   const collectItemLabels = () => {
     const map = {};
     if (typeof document === "undefined") return map;
@@ -485,6 +574,14 @@
     formatTargetSummary,
     loadState,
     saveState,
+    THEME_STORAGE_KEY,
+    THEME_MODES,
+    THEME_PALETTES,
+    normalizeThemePrefs,
+    resolveThemeMode,
+    loadThemePrefs,
+    saveThemePrefs,
+    clearThemePrefs,
     buildFeedbackPayload,
     buildMarkdown,
   };

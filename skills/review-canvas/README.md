@@ -7,6 +7,7 @@ Review and annotate:
 - **Images, videos, SVGs & visual diffs** — frame-accurate `<video>` pinning, Pointer-Events sketch modal (Brush, Circle, Box, Arrow, Pin), Before/After comparison slider, automatic annotated PNG export
 - **Generated test suites** — sticky pass/fail/skip filter bar, search, expandable failure traces, triage verdicts, 1-click **Comment & Send**
 - **Editable tables** — inline typed cell editing (`text`, `number`, `select`), column sorting, filtering, add/soft-delete rows with Undo, and automatic cell-level diff tracking
+- **Appearance & color palettes** — built-in System/Light/Dark mode toggle + 6 curated editorial palettes (`Warm Paper`, `Studio Ink`, `Sage`, `Rose`, `Amber`, `Indigo`) persisted in `localStorage` with full host CSS-token compatibility
 
 ---
 

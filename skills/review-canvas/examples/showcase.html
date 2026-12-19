@@ -6,103 +6,177 @@
 <title>Release Readiness Review — Billing API v2</title>
 <style>
   :root {
-    --page-bg: var(--background, #f8fafc);
-    --page-fg: var(--foreground, #0f172a);
-    --page-card: var(--card, #ffffff);
-    --page-muted: var(--muted, #f1f5f9);
-    --page-muted-fg: var(--muted-foreground, #475569);
-    --page-border: var(--border, #e2e8f0);
-    --page-primary: var(--primary, #2563eb);
-    --page-radius: var(--radius, 12px);
-    --page-font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
-    --page-mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --page-bg: var(--background, #0b1120);
-      --page-fg: var(--foreground, #e2e8f0);
-      --page-card: var(--card, #111827);
-      --page-muted: var(--muted, #1e293b);
-      --page-muted-fg: var(--muted-foreground, #94a3b8);
-      --page-border: var(--border, #334155);
-      --page-primary: var(--primary, #3b82f6);
-    }
+    --page-bg: var(--background, var(--rc-fb-bg, #faf8f5));
+    --page-fg: var(--foreground, var(--rc-fb-fg, #1c1917));
+    --page-card: var(--card, var(--rc-fb-card, #ffffff));
+    --page-muted: var(--muted, var(--rc-fb-muted, #f1ede6));
+    --page-muted-fg: var(--muted-foreground, var(--rc-fb-muted-fg, #5c564e));
+    --page-border: var(--border, var(--rc-fb-border, #e3dcd2));
+    --page-primary: var(--primary, var(--rc-fb-primary, #b84a27));
+    --page-primary-fg: var(--primary-foreground, var(--rc-fb-primary-fg, #ffffff));
+    --page-radius: var(--radius, 14px);
+    --page-font: var(--font-sans, "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+    --page-mono: var(--font-mono, "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
   }
   * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
   body {
     margin: 0;
     background: var(--page-bg);
     color: var(--page-fg);
     font-family: var(--page-font);
-    line-height: 1.55;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    transition: background-color 0.18s ease, color 0.18s ease;
   }
   .rc-topbar {
     background: var(--page-card);
     border-bottom: 1px solid var(--page-border);
-    padding: 16px 20px;
+    padding: 20px 24px;
+  }
+  .rc-topbar-inner {
+    max-width: 1020px;
+    margin: 0 auto;
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
+    align-items: flex-end;
     justify-content: space-between;
-    gap: 12px;
+    gap: 16px;
   }
-  .rc-topbar h1 { margin: 0; font-size: 19px; }
-  .rc-topbar p { margin: 3px 0 0; font-size: 13px; color: var(--page-muted-fg); }
+  .rc-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font: 700 10.5px/1 var(--page-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--page-primary);
+    background: color-mix(in srgb, var(--page-primary) 10%, var(--page-card));
+    border: 1px solid color-mix(in srgb, var(--page-primary) 24%, var(--page-border));
+    padding: 4px 9px;
+    border-radius: 999px;
+    margin-bottom: 8px;
+  }
+  .rc-topbar h1 {
+    margin: 0;
+    font-size: clamp(20px, 2.4vw, 24px);
+    letter-spacing: -0.025em;
+    line-height: 1.2;
+  }
+  .rc-topbar p {
+    margin: 6px 0 0;
+    font-size: 13.5px;
+    color: var(--page-muted-fg);
+    max-width: 64ch;
+  }
+  .rc-topbar kbd {
+    display: inline-block;
+    padding: 1px 5px;
+    border-radius: 5px;
+    border: 1px solid var(--page-border);
+    background: var(--page-muted);
+    color: var(--page-fg);
+    font: 600 11px/1.35 var(--page-mono);
+  }
   .rc-nav { display: flex; flex-wrap: wrap; gap: 6px; }
   .rc-nav a {
     text-decoration: none;
     color: var(--page-fg);
     background: var(--page-muted);
     border: 1px solid var(--page-border);
-    padding: 5px 11px;
+    padding: 6px 12px;
     border-radius: 999px;
     font-size: 12px;
     font-weight: 600;
+    letter-spacing: -0.005em;
+    transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+  }
+  .rc-nav a:hover {
+    border-color: var(--page-primary);
+    color: var(--page-primary);
+    background: var(--page-card);
   }
   main {
-    max-width: 1040px;
-    margin: 20px auto;
-    padding: 0 16px 96px;
+    max-width: 1020px;
+    margin: 24px auto;
+    padding: 0 20px 104px;
     display: flex;
     flex-direction: column;
-    gap: 18px;
+    gap: 20px;
   }
   .card {
     background: var(--page-card);
     border: 1px solid var(--page-border);
     border-radius: var(--page-radius);
-    padding: 18px;
+    padding: 22px 24px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+    scroll-margin-top: 18px;
   }
-  .card-head h2 { margin: 0; font-size: 16.5px; }
-  .card-head p { margin: 4px 0 0; font-size: 13px; color: var(--page-muted-fg); }
-  .card-body { margin-top: 12px; }
+  .sec-kicker {
+    font: 700 10.5px/1 var(--page-mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--page-primary);
+    margin-bottom: 5px;
+  }
+  .card-head h2 {
+    margin: 0;
+    font-size: 17.5px;
+    letter-spacing: -0.02em;
+    line-height: 1.3;
+  }
+  .card-head p {
+    margin: 5px 0 0;
+    font-size: 13.5px;
+    color: var(--page-muted-fg);
+  }
+  .card-body { margin-top: 14px; }
+  .card-body > p {
+    margin: 0 0 12px;
+    max-width: 74ch;
+    font-size: 14px;
+  }
+  code {
+    font-family: var(--page-mono);
+    font-size: 0.9em;
+    padding: 1.5px 5px;
+    border-radius: 5px;
+    background: var(--page-muted);
+    border: 1px solid color-mix(in srgb, var(--page-border) 75%, transparent);
+  }
   pre {
-    margin: 10px 0 0;
-    padding: 12px;
-    border-radius: 8px;
+    margin: 12px 0 0;
+    padding: 14px 16px;
+    border-radius: 10px;
     background: var(--page-muted);
     border: 1px solid var(--page-border);
     overflow-x: auto;
-    font: 12px/1.5 var(--page-mono);
+    font: 12.5px/1.55 var(--page-mono);
+  }
+  pre code {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font-size: inherit;
   }
   .callout {
-    padding: 10px 12px;
-    border-radius: 8px;
-    border: 1px solid var(--page-border);
-    border-left: 4px solid var(--page-primary);
-    background: var(--page-muted);
-    font-size: 13px;
-    margin: 10px 0;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--page-primary) 24%, var(--page-border));
+    border-left: 3.5px solid var(--page-primary);
+    background: color-mix(in srgb, var(--page-primary) 6%, var(--page-muted));
+    font-size: 13.5px;
+    margin: 12px 0;
   }
   .media-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 16px;
+    gap: 18px;
     align-items: start;
   }
   figure { margin: 0; }
   figcaption {
-    margin-top: 6px;
+    margin-top: 8px;
     font-size: 12px;
     color: var(--page-muted-fg);
   }
@@ -110,7 +184,7 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 8px;
     margin-bottom: 4px;
   }
   .test-meta {
@@ -118,27 +192,38 @@
     font: 11.5px/1 var(--page-mono);
     color: var(--page-muted-fg);
   }
+  @media (max-width: 719px) {
+    .rc-topbar { padding: 16px; }
+    main { padding: 0 14px 96px; margin-top: 16px; }
+    .card { padding: 16px; }
+  }
 </style>
 </head>
 <body>
   <header class="rc-topbar">
-    <div>
-      <h1>Release Readiness Review — Billing API v2</h1>
-      <p>Select text to comment, press C to pin, press D to sketch on visuals, triage tests, or edit table cells.</p>
+    <div class="rc-topbar-inner">
+      <div>
+        <div class="rc-eyebrow">Release Readiness · Billing API v2</div>
+        <h1>Billing API v2 Cutover &amp; QA Review</h1>
+        <p>
+          Select text to quote, press <kbd>C</kbd> to pin, press <kbd>D</kbd> to sketch on visuals, triage tests, edit table cells, or switch palettes from the toolbar.
+        </p>
+      </div>
+      <nav class="rc-nav" aria-label="Sections">
+        <a href="#rollout-plan">Rollout Plan</a>
+        <a href="#visual-diff">Visual Diff</a>
+        <a href="#test-suite">Test Suite</a>
+        <a href="#rate-limits-card">Rate Limits</a>
+      </nav>
     </div>
-    <nav class="rc-nav">
-      <a href="#rollout-plan">Rollout Plan</a>
-      <a href="#visual-diff">Visual Diff</a>
-      <a href="#test-suite">Test Suite</a>
-      <a href="#rate-limits-card">Rate Limits</a>
-    </nav>
   </header>
 
   <main>
     <!-- 1. Document & Section Annotations -->
     <section class="card" id="rollout-plan" data-review-item="rollout-plan" data-review-label="Plan · Rollout Strategy">
       <div class="card-head">
-        <h2>1. Rollout Strategy &amp; Architecture Plan</h2>
+        <div class="sec-kicker">01 · Architecture Plan</div>
+        <h2>Rollout Strategy &amp; Quota Enforcement</h2>
         <p>Highlight any phrase below to open the selection comment pill, or click any block in Pin mode.</p>
       </div>
       <div class="card-body">
@@ -162,47 +247,53 @@
     <!-- 2. Media & Visual Diffs -->
     <section class="card" id="visual-diff" data-review-item="visual-diff" data-review-label="Hero Layout & Visual Diff">
       <div class="card-head">
-        <h2>2. Visual Diff &amp; Sketchable Mockup</h2>
-        <p>Press <strong>D</strong> and click the mobile mockup to draw circles/arrows, or drag the Before/After slider.</p>
+        <div class="sec-kicker">02 · Visual Diff &amp; Markup</div>
+        <h2>Checkout Screen &amp; Before/After Comparison</h2>
+        <p>Press <strong>D</strong> and click the mobile mockup to draw circles or arrows, or drag the Before/After slider.</p>
       </div>
       <div class="card-body">
         <div class="media-grid">
           <figure data-review-target="Mobile Checkout Screen (390px)">
-            <svg viewBox="0 0 360 260" width="100%" style="border-radius:10px;border:1px solid var(--page-border);display:block;background:#0f172a" aria-label="Mobile Checkout Mockup">
-              <rect x="0" y="0" width="360" height="44" fill="#1e293b" />
-              <text x="18" y="27" fill="#f8fafc" font-family="sans-serif" font-size="14" font-weight="700">Checkout · Pro Plan</text>
-              <rect x="18" y="60" width="324" height="72" rx="10" fill="#1e293b" stroke="#334155" />
-              <text x="34" y="88" fill="#e2e8f0" font-family="sans-serif" font-size="15" font-weight="700">$49 / month</text>
-              <text x="34" y="112" fill="#94a3b8" font-family="sans-serif" font-size="12">120 req/min · Priority webhooks · Audit log</text>
-              <rect x="18" y="148" width="324" height="36" rx="8" fill="#1e293b" stroke="#334155" />
-              <text x="34" y="171" fill="#94a3b8" font-family="sans-serif" font-size="12">Card ending in •••• 4242</text>
-              <rect x="18" y="202" width="324" height="40" rx="8" fill="#2563eb" />
-              <text x="180" y="227" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="13" font-weight="700">Confirm Upgrade</text>
+            <svg viewBox="0 0 360 260" width="100%" style="border-radius:11px;border:1px solid var(--page-border);display:block;background:#181614" aria-label="Mobile Checkout Mockup">
+              <rect x="0" y="0" width="360" height="260" fill="#181614" />
+              <rect x="0" y="0" width="360" height="46" fill="#23201d" />
+              <line x1="0" y1="46" x2="360" y2="46" stroke="#38322c" stroke-width="1" />
+              <text x="20" y="28" fill="#f5f0ea" font-family="sans-serif" font-size="13.5" font-weight="700">Checkout · Pro Plan</text>
+              <rect x="278" y="13" width="62" height="20" rx="10" fill="#2f2924" stroke="#473e36" />
+              <text x="309" y="26.5" text-anchor="middle" fill="#e07a55" font-family="monospace" font-size="10" font-weight="700">MONTHLY</text>
+              <rect x="20" y="60" width="320" height="72" rx="11" fill="#23201d" stroke="#38322c" />
+              <text x="36" y="88" fill="#f5f0ea" font-family="sans-serif" font-size="16" font-weight="700">$49 / month</text>
+              <text x="36" y="111" fill="#aea49a" font-family="sans-serif" font-size="11.5">120 req/min · Priority webhooks · Audit log</text>
+              <rect x="20" y="146" width="320" height="38" rx="9" fill="#23201d" stroke="#38322c" />
+              <circle cx="38" cy="165" r="5" fill="#e07a55" />
+              <text x="52" y="169" fill="#d6cdc3" font-family="sans-serif" font-size="12">Visa ending in •••• 4242</text>
+              <rect x="20" y="200" width="320" height="42" rx="10" fill="#c85a32" />
+              <text x="180" y="225" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="13" font-weight="700">Confirm Upgrade</text>
             </svg>
             <figcaption>Mobile Checkout Screen (390px) — click in Draw mode (D) to mark up.</figcaption>
           </figure>
 
           <div>
             <div data-review-compare="checkout-compare" data-before-label="Before (v1)" data-after-label="After (v2)">
-              <svg viewBox="0 0 360 260" width="100%" style="display:block;background:#1e293b" aria-label="Before v1">
-                <rect x="0" y="0" width="360" height="260" fill="#1e293b" />
-                <text x="20" y="34" fill="#94a3b8" font-family="sans-serif" font-size="13" font-weight="600">Legacy Billing Summary</text>
-                <rect x="20" y="52" width="320" height="44" rx="4" fill="#334155" />
-                <text x="32" y="79" fill="#cbd5e1" font-family="monospace" font-size="12">PLAN: PRO_MONTHLY ($49.00)</text>
-                <rect x="20" y="110" width="320" height="44" rx="4" fill="#334155" />
-                <text x="32" y="137" fill="#cbd5e1" font-family="monospace" font-size="12">QUOTA: 60 REQ/MIN</text>
-                <rect x="20" y="198" width="150" height="38" rx="4" fill="#475569" />
-                <text x="95" y="222" text-anchor="middle" fill="#f8fafc" font-family="sans-serif" font-size="12">Submit</text>
+              <svg viewBox="0 0 360 260" width="100%" style="display:block;background:#272421" aria-label="Before v1">
+                <rect x="0" y="0" width="360" height="260" fill="#272421" />
+                <text x="20" y="34" fill="#a89f96" font-family="sans-serif" font-size="13" font-weight="600">Legacy Billing Summary</text>
+                <rect x="20" y="52" width="320" height="44" rx="5" fill="#35312d" />
+                <text x="32" y="79" fill="#d6cec5" font-family="monospace" font-size="12">PLAN: PRO_MONTHLY ($49.00)</text>
+                <rect x="20" y="110" width="320" height="44" rx="5" fill="#35312d" />
+                <text x="32" y="137" fill="#d6cec5" font-family="monospace" font-size="12">QUOTA: 60 REQ/MIN</text>
+                <rect x="20" y="198" width="146" height="38" rx="5" fill="#524c46" />
+                <text x="93" y="222" text-anchor="middle" fill="#f5f0ea" font-family="sans-serif" font-size="12">Submit</text>
               </svg>
-              <svg viewBox="0 0 360 260" width="100%" style="display:block;background:#0f172a" aria-label="After v2">
-                <rect x="0" y="0" width="360" height="260" fill="#0f172a" />
-                <text x="20" y="34" fill="#60a5fa" font-family="sans-serif" font-size="13" font-weight="700">Billing Summary v2</text>
-                <rect x="20" y="52" width="320" height="58" rx="10" fill="#172554" stroke="#3b82f6" />
-                <text x="34" y="77" fill="#f8fafc" font-family="sans-serif" font-size="15" font-weight="700">Pro Plan · $49/mo</text>
-                <text x="34" y="97" fill="#93c5fd" font-family="sans-serif" font-size="12">120 req/min · Instant burst headroom</text>
-                <rect x="20" y="126" width="320" height="44" rx="10" fill="#064e3b" stroke="#10b981" />
-                <text x="34" y="153" fill="#a7f3d0" font-family="sans-serif" font-size="12" font-weight="600">✓ Zero-downtime proration active</text>
-                <rect x="20" y="196" width="320" height="42" rx="10" fill="#2563eb" />
+              <svg viewBox="0 0 360 260" width="100%" style="display:block;background:#181614" aria-label="After v2">
+                <rect x="0" y="0" width="360" height="260" fill="#181614" />
+                <text x="20" y="34" fill="#e07a55" font-family="sans-serif" font-size="13" font-weight="700">Billing Summary v2</text>
+                <rect x="20" y="52" width="320" height="58" rx="10" fill="#26201c" stroke="#c85a32" />
+                <text x="34" y="77" fill="#f5f0ea" font-family="sans-serif" font-size="15" font-weight="700">Pro Plan · $49/mo</text>
+                <text x="34" y="97" fill="#d6a590" font-family="sans-serif" font-size="12">120 req/min · Instant burst headroom</text>
+                <rect x="20" y="126" width="320" height="44" rx="10" fill="#14291e" stroke="#2d6a4f" />
+                <text x="34" y="153" fill="#86efac" font-family="sans-serif" font-size="12" font-weight="600">Zero-downtime proration active</text>
+                <rect x="20" y="196" width="320" height="42" rx="10" fill="#c85a32" />
                 <text x="180" y="222" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="13" font-weight="700">Confirm Upgrade</text>
               </svg>
             </div>
@@ -215,7 +306,8 @@
     <!-- 3. Generated Test Suite -->
     <section class="card" id="test-suite" data-review-tests="billing-suite" data-review-item="billing-suite" data-review-label="Billing Test Suite">
       <div class="card-head">
-        <h2>3. Generated Test Suite Triage</h2>
+        <div class="sec-kicker">03 · Test Suite Triage</div>
+        <h2>Automated Verification Results</h2>
         <p>Filter by status, inspect failure traces, and mark verdicts or send a targeted comment directly.</p>
       </div>
       <div class="card-body">
@@ -279,7 +371,8 @@
     <!-- 4. Editable Table -->
     <section class="card" id="rate-limits-card" data-review-item="rate-limits-card" data-review-label="Rate Limits Matrix">
       <div class="card-head">
-        <h2>4. Editable Rate Limits Matrix</h2>
+        <div class="sec-kicker">04 · Editable Matrix</div>
+        <h2>Rate Limits &amp; Enforcement Policy</h2>
         <p>Click any cell to edit, add or soft-delete rows, and sort columns — only diffs are sent back to the agent.</p>
       </div>
       <div class="card-body">

@@ -12,7 +12,7 @@ Use `review-canvas` whenever the user should review, annotate, draw on, triage, 
 | Use **Live Studio Mode** (local bridge) when... | Use **Inline / Static Mode** (`html_render` or standalone `.html`) when... |
 |---|---|
 | Multi-turn review where the user clicks **Send to Agent** and sees live updates without leaving the page | Quick single-turn review inside a T3 Code reply (`html_render`) or shareable offline HTML file |
-| Artifacts include `<video>` scrubbing, large image galleries, or annotated PNG exports | Content + runtime fits comfortably under T3's 512 KB `html_render` cap (runtime is ~139 KB) |
+| Artifacts include `<video>` scrubbing, large image galleries, or annotated PNG exports | Content + runtime fits comfortably under T3's 512 KB `html_render` cap (runtime is ~170 KB) |
 | Reviewing large test suites or tables that will be updated iteratively on disk | User does not need a localhost server |
 
 ---
@@ -121,5 +121,6 @@ Write clean HTML using these `data-*` attributes; the runtime discovers and upgr
 ## 5. Theme & Responsive Safety Rules
 
 - Always style custom artifact sections with CSS variables (`--background`, `--foreground`, `--card`, `--muted`, `--muted-foreground`, `--border`, `--primary`, `--radius`, `--font-sans`, `--font-mono`) plus light/dark fallbacks.
+- Prefer `var(--background, var(--rc-fb-bg, ...))` (and matching `--rc-fb-*` fallbacks) so custom artifacts automatically respond to the runtime's built-in Light/Dark/System & 6-palette Appearance switcher without clashing with host CSS tokens.
 - Never use `height: 100%` or `vh` units on `html` or `body`.
 - Keep interactive layouts fluid from `360px` (mobile / narrow split-pane) up to wide desktop screens.

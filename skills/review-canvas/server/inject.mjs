@@ -134,23 +134,14 @@ export function buildGenericReview(spec = {}) {
 <title>${escapeHtml(title)}</title>
 <style>
   :root {
-    --rc-page-bg: var(--background, #f8fafc);
-    --rc-page-fg: var(--foreground, #0f172a);
-    --rc-page-card: var(--card, #ffffff);
-    --rc-page-muted: var(--muted, #f1f5f9);
-    --rc-page-muted-fg: var(--muted-foreground, #475569);
-    --rc-page-border: var(--border, #e2e8f0);
-    --rc-page-radius: var(--radius, 12px);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --rc-page-bg: var(--background, #0b1120);
-      --rc-page-fg: var(--foreground, #e2e8f0);
-      --rc-page-card: var(--card, #111827);
-      --rc-page-muted: var(--muted, #1e293b);
-      --rc-page-muted-fg: var(--muted-foreground, #94a3b8);
-      --rc-page-border: var(--border, #334155);
-    }
+    --rc-page-bg: var(--background, var(--rc-fb-bg, #faf8f5));
+    --rc-page-fg: var(--foreground, var(--rc-fb-fg, #1c1917));
+    --rc-page-card: var(--card, var(--rc-fb-card, #ffffff));
+    --rc-page-muted: var(--muted, var(--rc-fb-muted, #f1ede6));
+    --rc-page-muted-fg: var(--muted-foreground, var(--rc-fb-muted-fg, #5c564e));
+    --rc-page-border: var(--border, var(--rc-fb-border, #e3dcd2));
+    --rc-page-primary: var(--primary, var(--rc-fb-primary, #b84a27));
+    --rc-page-radius: var(--radius, 13px);
   }
   * { box-sizing: border-box; }
   body {
@@ -173,6 +164,7 @@ export function buildGenericReview(spec = {}) {
   .rc-header h1 { margin: 0; font-size: 19px; }
   .rc-header p { margin: 4px 0 0; color: var(--rc-page-muted-fg); font-size: 13px; }
   .rc-nav { display: flex; gap: 6px; flex-wrap: wrap; }
+  .rc-nav a:hover { border-color: var(--rc-page-primary); color: var(--rc-page-primary); }
   .rc-nav a {
     text-decoration: none;
     color: var(--rc-page-fg);

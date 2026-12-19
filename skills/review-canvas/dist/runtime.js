@@ -359,6 +359,95 @@
     } catch (_) {}
   };
 
+  const THEME_STORAGE_KEY = "review-canvas::theme";
+  const THEME_MODES = ["system", "light", "dark"];
+  const THEME_PALETTES = [
+    {
+      id: "paper",
+      label: "Warm Paper",
+      note: "Alabaster & terracotta",
+      lightSwatch: ["#FAF8F5", "#E3DCD2", "#B84A27"],
+      darkSwatch: ["#151311", "#3B342D", "#E07A55"],
+    },
+    {
+      id: "ink",
+      label: "Studio Ink",
+      note: "Gallery monochrome",
+      lightSwatch: ["#FAFAFA", "#E4E4E7", "#18181B"],
+      darkSwatch: ["#0C0C0E", "#2D2D34", "#F4F4F5"],
+    },
+    {
+      id: "sage",
+      label: "Sage",
+      note: "Botanical mineral",
+      lightSwatch: ["#F5F7F5", "#D8E2DA", "#2D6A4F"],
+      darkSwatch: ["#101613", "#2D3D34", "#5CC492"],
+    },
+    {
+      id: "rose",
+      label: "Rose",
+      note: "Porcelain & berry",
+      lightSwatch: ["#FBF7F8", "#E9DBE0", "#B83254"],
+      darkSwatch: ["#161114", "#3F2F37", "#F27495"],
+    },
+    {
+      id: "amber",
+      label: "Amber",
+      note: "Parchment & ochre",
+      lightSwatch: ["#FBF9F4", "#E6DCC7", "#A85208"],
+      darkSwatch: ["#16130E", "#423626", "#F2A93B"],
+    },
+    {
+      id: "indigo",
+      label: "Indigo",
+      note: "Studio mist & ink",
+      lightSwatch: ["#F7F8FC", "#DCE1F0", "#4338CA"],
+      darkSwatch: ["#0E111A", "#2E3650", "#8B95FA"],
+    },
+  ];
+  const VALID_PALETTE_IDS = new Set(THEME_PALETTES.map((t) => t.id));
+
+  const normalizeThemePrefs = (raw, defaults = {}) => {
+    const defMode = THEME_MODES.includes(defaults.mode) ? defaults.mode : "system";
+    const defPalette = VALID_PALETTE_IDS.has(defaults.palette) ? defaults.palette : "paper";
+    if (!raw || typeof raw !== "object") {
+      return { mode: defMode, palette: defPalette, custom: false };
+    }
+    const mode = THEME_MODES.includes(raw.mode) ? raw.mode : defMode;
+    const palette = VALID_PALETTE_IDS.has(raw.palette) ? raw.palette : defPalette;
+    const custom = Boolean(raw.custom);
+    return { mode, palette, custom };
+  };
+
+  const resolveThemeMode = (mode, prefersDark = false) => {
+    if (mode === "light" || mode === "dark") return mode;
+    return prefersDark ? "dark" : "light";
+  };
+
+  const loadThemePrefs = (storageKey = THEME_STORAGE_KEY, defaults = {}) => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return normalizeThemePrefs(parsed, defaults);
+      }
+    } catch (_) {}
+    return normalizeThemePrefs(null, defaults);
+  };
+
+  const saveThemePrefs = (storageKey = THEME_STORAGE_KEY, prefs = {}) => {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(normalizeThemePrefs(prefs)));
+    } catch (_) {}
+  };
+
+  const clearThemePrefs = (storageKey = THEME_STORAGE_KEY) => {
+    try {
+      localStorage.removeItem(storageKey);
+    } catch (_) {}
+  };
+
+
   const collectItemLabels = () => {
     const map = {};
     if (typeof document === "undefined") return map;
@@ -485,6 +574,14 @@
     formatTargetSummary,
     loadState,
     saveState,
+    THEME_STORAGE_KEY,
+    THEME_MODES,
+    THEME_PALETTES,
+    normalizeThemePrefs,
+    resolveThemeMode,
+    loadThemePrefs,
+    saveThemePrefs,
+    clearThemePrefs,
     buildFeedbackPayload,
     buildMarkdown,
   };
@@ -2135,6 +2232,99 @@
   let activePopover = null;
   let highlightedEl = null;
   let toastTimer = null;
+  let themePopoverOpen = false;
+  let themeOpener = null;
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const ICON_PATHS = {
+    pin: [
+      ["path", { d: "M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z" }],
+      ["circle", { cx: "12", cy: "11", r: "2.2" }],
+    ],
+    draw: [
+      ["path", { d: "M12 20h9" }],
+      ["path", { d: "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" }],
+    ],
+    note: [
+      ["path", { d: "M12 5v14M5 12h14" }],
+    ],
+    inbox: [
+      ["path", { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" }],
+    ],
+    palette: [
+      ["circle", { cx: "12", cy: "12", r: "9" }],
+      ["path", { d: "M12 3a9 9 0 0 0 0 18V3z", fill: "currentColor", stroke: "none", opacity: "0.28" }],
+    ],
+    send: [
+      ["path", { d: "m22 2-7 20-4-9-9-4Z" }],
+      ["path", { d: "M22 2 11 13" }],
+    ],
+    copy: [
+      ["rect", { x: "9", y: "9", width: "13", height: "13", rx: "2" }],
+      ["path", { d: "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" }],
+    ],
+    system: [
+      ["rect", { x: "2", y: "3", width: "20", height: "14", rx: "2" }],
+      ["path", { d: "M8 21h8M12 17v4" }],
+    ],
+    light: [
+      ["circle", { cx: "12", cy: "12", r: "4" }],
+      ["path", { d: "M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" }],
+    ],
+    dark: [
+      ["path", { d: "M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" }],
+    ],
+  };
+
+  const svgIcon = (name) => {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("class", "ra-ico");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.9");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    (ICON_PATHS[name] || []).forEach(([tag, attrs]) => {
+      const node = document.createElementNS(SVG_NS, tag);
+      Object.entries(attrs).forEach(([k, v]) => node.setAttribute(k, v));
+      svg.appendChild(node);
+    });
+    return svg;
+  };
+
+  /* Theme & Curated Palette Controller */
+  const themeDefaults = {
+    mode: cfg.defaultMode || "system",
+    palette: cfg.defaultPalette || "paper",
+  };
+  let themePrefs = core.loadThemePrefs
+    ? core.loadThemePrefs(core.THEME_STORAGE_KEY, themeDefaults)
+    : { mode: "system", palette: "paper", custom: false };
+  const darkMql =
+    typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  const getResolvedMode = () =>
+    core.resolveThemeMode ? core.resolveThemeMode(themePrefs.mode, Boolean(darkMql && darkMql.matches)) : "light";
+
+  const applyThemeToDom = () => {
+    const rootEl = document.documentElement;
+    if (!rootEl) return;
+    const resolved = getResolvedMode();
+    rootEl.setAttribute("data-rc-palette", themePrefs.palette);
+    if (themePrefs.custom) {
+      rootEl.setAttribute("data-rc-mode", resolved);
+      rootEl.setAttribute("data-rc-theme-override", "1");
+    } else {
+      rootEl.removeAttribute("data-rc-theme-override");
+      if (themePrefs.mode === "light" || themePrefs.mode === "dark") {
+        rootEl.setAttribute("data-rc-mode", themePrefs.mode);
+      } else {
+        rootEl.removeAttribute("data-rc-mode");
+      }
+    }
+  };
+  applyThemeToDom();
 
   const el = (tag, cls, text) => {
     const node = document.createElement(tag);
@@ -2179,14 +2369,144 @@
   modeBtn.type = "button";
   const drawBtn = el("button");
   drawBtn.type = "button";
-  const genBtn = el("button", "ra-hide-compact", "+ Note");
+  const genBtn = el("button", "ra-hide-compact");
   genBtn.type = "button";
+  genBtn.append(svgIcon("note"), document.createTextNode("Note"));
   const drawerBtn = el("button");
   drawerBtn.type = "button";
+  const themeBtn = el("button", "ra-theme-trigger");
+  themeBtn.type = "button";
+  themeBtn.title = "Appearance & color palette";
+  themeBtn.setAttribute("aria-label", "Appearance and color palette");
+  themeBtn.setAttribute("aria-haspopup", "dialog");
+  themeBtn.setAttribute("aria-expanded", "false");
+  themeBtn.append(el("span", "ra-theme-dot"), svgIcon("palette"));
+  const toolbarSep = el("span", "ra-toolbar-sep");
+  toolbarSep.setAttribute("aria-hidden", "true");
   const primaryBtn = el("button", "ra-btn-primary");
   primaryBtn.type = "button";
-  toolbar.append(modeBtn, drawBtn, genBtn, drawerBtn, primaryBtn);
+  toolbar.append(modeBtn, drawBtn, genBtn, drawerBtn, themeBtn, toolbarSep, primaryBtn);
   document.body.appendChild(toolbar);
+
+  /* Appearance & Theme Switcher Popover */
+  const themePopover = el("div", "ra-theme-popover ra-ui");
+  themePopover.setAttribute("role", "dialog");
+  themePopover.setAttribute("aria-label", "Appearance and color palette");
+  themePopover.appendChild(el("div", "ra-sheet-handle"));
+
+  const tHead = el("div", "ra-theme-head");
+  tHead.appendChild(el("span", "ra-theme-title", "Appearance"));
+  const tResetBtn = el("button", "ra-theme-reset", "Reset");
+  tResetBtn.type = "button";
+  tResetBtn.title = "Restore host / system default theme";
+  tHead.appendChild(tResetBtn);
+  themePopover.appendChild(tHead);
+
+  const tModeSec = el("div");
+  tModeSec.appendChild(el("div", "ra-theme-sec-label", "Mode"));
+  const tModeSeg = el("div", "ra-mode-seg");
+  const modeButtons = {};
+  [
+    ["system", "System"],
+    ["light", "Light"],
+    ["dark", "Dark"],
+  ].forEach(([mId, mLabel]) => {
+    const b = el("button", "ra-mode-btn");
+    b.type = "button";
+    b.dataset.mode = mId;
+    b.append(svgIcon(mId), document.createTextNode(mLabel));
+    b.addEventListener("click", () => {
+      themePrefs = { ...themePrefs, mode: mId, custom: true };
+      applyThemeToDom();
+      if (core.saveThemePrefs) core.saveThemePrefs(core.THEME_STORAGE_KEY, themePrefs);
+      renderThemeControls();
+    });
+    modeButtons[mId] = b;
+    tModeSeg.appendChild(b);
+  });
+  tModeSec.appendChild(tModeSeg);
+  themePopover.appendChild(tModeSec);
+
+  const tPalSec = el("div");
+  tPalSec.appendChild(el("div", "ra-theme-sec-label", "Palette"));
+  const tPalGrid = el("div", "ra-palette-grid");
+  const paletteCards = {};
+  (core.THEME_PALETTES || []).forEach((pal) => {
+    const card = el("button", "ra-palette-card");
+    card.type = "button";
+    card.dataset.palette = pal.id;
+    const sw = el("span", "ra-palette-swatch");
+    const dot = el("span", "ra-palette-swatch-dot");
+    sw.appendChild(dot);
+    const meta = el("span", "ra-palette-meta");
+    meta.append(el("span", "ra-palette-name", pal.label), el("span", "ra-palette-note", pal.note));
+    card.append(sw, meta);
+    card.addEventListener("click", () => {
+      themePrefs = { ...themePrefs, palette: pal.id, custom: true };
+      applyThemeToDom();
+      if (core.saveThemePrefs) core.saveThemePrefs(core.THEME_STORAGE_KEY, themePrefs);
+      renderThemeControls();
+    });
+    paletteCards[pal.id] = { card, sw, dot, pal };
+    tPalGrid.appendChild(card);
+  });
+  tPalSec.appendChild(tPalGrid);
+  themePopover.appendChild(tPalSec);
+  document.body.appendChild(themePopover);
+
+  const renderThemeControls = () => {
+    const resolved = getResolvedMode();
+    tResetBtn.hidden = !themePrefs.custom;
+    Object.entries(modeButtons).forEach(([mId, btn]) => {
+      const sel = themePrefs.mode === mId;
+      btn.classList.toggle("ra-selected", sel);
+      btn.setAttribute("aria-pressed", String(sel));
+    });
+    Object.entries(paletteCards).forEach(([pId, { card, sw, dot, pal }]) => {
+      const sel = themePrefs.palette === pId;
+      card.classList.toggle("ra-selected", sel);
+      card.setAttribute("aria-pressed", String(sel));
+      const [bg, border, accent] = resolved === "dark" ? pal.darkSwatch : pal.lightSwatch;
+      sw.style.background = bg;
+      sw.style.borderColor = border;
+      dot.style.background = accent;
+    });
+  };
+  renderThemeControls();
+
+  tResetBtn.addEventListener("click", () => {
+    themePrefs = { ...themeDefaults, custom: false };
+    if (core.clearThemePrefs) core.clearThemePrefs(core.THEME_STORAGE_KEY);
+    applyThemeToDom();
+    renderThemeControls();
+    showToast("Restored default theme");
+  });
+
+  const setThemePopoverOpen = (open, opener = null) => {
+    const next = open != null ? Boolean(open) : !themePopoverOpen;
+    if (next) {
+      closePopover();
+      themeOpener = opener || themeBtn;
+      renderThemeControls();
+    }
+    themePopoverOpen = next;
+    themePopover.classList.toggle("ra-from-top", Boolean(themePopoverOpen && opener === dThemeBtn && window.innerWidth >= 720));
+        themePopover.classList.toggle("ra-open", themePopoverOpen);
+    themeBtn.classList.toggle("ra-open", themePopoverOpen);
+    themeBtn.setAttribute("aria-expanded", String(themePopoverOpen));
+    if (dThemeBtn) dThemeBtn.setAttribute("aria-expanded", String(themePopoverOpen));
+  };
+
+  if (darkMql) {
+    const onSchemeChange = () => {
+      if (themePrefs.mode === "system") {
+        applyThemeToDom();
+        renderThemeControls();
+      }
+    };
+    if (typeof darkMql.addEventListener === "function") darkMql.addEventListener("change", onSchemeChange);
+    else if (typeof darkMql.addListener === "function") darkMql.addListener(onSchemeChange);
+  }
 
   /* Feedback Drawer */
   const drawer = el("aside", "ra-drawer ra-ui");
@@ -2201,9 +2521,18 @@
     isLive() ? `Live Studio · Session ${sessionId}` : "Standalone / Inline mode · Press C to pin, D to draw"
   );
   dTitleWrap.append(dTitle, dSub);
+  const dHeadActions = el("div", "ra-drawer-head-actions");
+  const dThemeBtn = el("button", "ra-btn ra-btn-icon");
+  dThemeBtn.type = "button";
+  dThemeBtn.title = "Appearance & color palette";
+  dThemeBtn.setAttribute("aria-label", "Appearance and color palette");
+  dThemeBtn.setAttribute("aria-haspopup", "dialog");
+  dThemeBtn.setAttribute("aria-expanded", "false");
+  dThemeBtn.append(el("span", "ra-theme-dot"), svgIcon("palette"));
   const dClose = el("button", "ra-btn", "Close");
   dClose.type = "button";
-  dHead.append(dTitleWrap, dClose);
+  dHeadActions.append(dThemeBtn, dClose);
+  dHead.append(dTitleWrap, dHeadActions);
 
   const dActions = el("div", "ra-drawer-actions");
   const dSend = isLive() ? el("button", "ra-btn ra-send-now", "Send to Agent") : null;
@@ -2428,6 +2757,7 @@
   };
 
   const openComposer = (targetInfo, clientX, clientY, existing = null, targetEl = null) => {
+    if (themePopoverOpen) setThemePopoverOpen(false);
     closePopover();
     const pop = el("div", "ra-popover ra-ui");
     pop.appendChild(el("div", "ra-sheet-handle"));
@@ -2758,9 +3088,12 @@
 
   const refreshToolbar = () => {
     const compact = window.innerWidth < 720;
-    modeBtn.textContent = commentMode ? (compact ? "Pin: ON" : "Pin: ON (C)") : compact ? "Pin" : "Pin (C)";
+    modeBtn.innerHTML = "";
+    modeBtn.append(svgIcon("pin"), document.createTextNode(commentMode ? (compact ? "Pin: ON" : "Pin: ON (C)") : compact ? "Pin" : "Pin (C)"));
     modeBtn.classList.toggle("ra-btn-on", commentMode && !drawMode);
-    drawBtn.textContent = drawMode ? (compact ? "Draw: ON" : "Draw: ON (D)") : compact ? "Draw" : "Draw (D)";
+
+    drawBtn.innerHTML = "";
+    drawBtn.append(svgIcon("draw"), document.createTextNode(drawMode ? (compact ? "Draw: ON" : "Draw: ON (D)") : compact ? "Draw" : "Draw (D)"));
     drawBtn.classList.toggle("ra-btn-draw", drawMode);
 
     const tableEditsCount = getTableDiffs().reduce((sum, d) => sum + d.changeCount, 0);
@@ -2771,7 +3104,7 @@
       tableEditsCount;
 
     drawerBtn.innerHTML = "";
-    drawerBtn.append(document.createTextNode("Feedback"));
+    drawerBtn.append(svgIcon("inbox"), document.createTextNode(compact ? "List" : "Feedback"));
     if (totalCount > 0) drawerBtn.appendChild(el("span", "ra-badge", String(totalCount)));
 
     primaryBtn.innerHTML = "";
@@ -2782,7 +3115,7 @@
       dStatusDot.classList.toggle("ra-disconnected", !sseConnected);
       if (dSend) dSend.disabled = sending;
     } else {
-      primaryBtn.textContent = compact ? "Copy" : "Copy for AI";
+      primaryBtn.append(svgIcon("copy"), document.createTextNode(compact ? "Copy" : "Copy for AI"));
     }
   };
 
@@ -2886,6 +3219,12 @@
     if (e.key === "c" || e.key === "C") togglePin();
     if (e.key === "d" || e.key === "D") toggleDraw();
     if (e.key === "Escape") {
+      if (themePopoverOpen) {
+        const opener = themeOpener;
+        setThemePopoverOpen(false);
+        if (opener && typeof opener.focus === "function") opener.focus();
+        return;
+      }
       closePopover();
       if (drawerOpen) toggleDrawer(false);
     }
@@ -2908,6 +3247,19 @@
       window.innerHeight - 280
     )
   );
+  themeBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setThemePopoverOpen(!themePopoverOpen, themeBtn);
+  });
+  dThemeBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setThemePopoverOpen(!themePopoverOpen, dThemeBtn);
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (!themePopoverOpen) return;
+    if (themePopover.contains(e.target) || themeBtn.contains(e.target) || dThemeBtn.contains(e.target)) return;
+    setThemePopoverOpen(false);
+  });
   drawerBtn.addEventListener("click", () => toggleDrawer());
   dClose.addEventListener("click", () => toggleDrawer(false));
 
