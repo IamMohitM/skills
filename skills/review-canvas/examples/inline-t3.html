@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Inline Review — API Spec Quick Check</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 0 0 76px;
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    color: var(--foreground, #0f172a);
+    line-height: 1.5;
+  }
+  .stack { display: flex; flex-direction: column; gap: 14px; }
+  .box {
+    background: var(--card, rgba(127, 127, 127, 0.06));
+    border: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+    border-radius: var(--radius, 10px);
+    padding: 16px;
+  }
+  .box h2 { margin: 0 0 6px; font-size: 15.5px; }
+  .box p { margin: 6px 0; font-size: 13.5px; }
+  .muted { color: var(--muted-foreground, #64748b); font-size: 12.5px; }
+</style>
+</head>
+<body>
+  <div class="stack">
+    <section class="box" data-review-item="summary" data-review-label="Migration Summary">
+      <h2>Migration Summary</h2>
+      <p class="muted">Inline mode demo — click Copy for AI after annotating or editing cells.</p>
+      <p>
+        We will switch session cookies to <code>SameSite=Lax</code> and rotate signing keys with a 48-hour dual-read
+        window so active browsers remain authenticated without forced logouts.
+      </p>
+    </section>
+
+    <section class="box" data-review-item="config-table" data-review-label="Feature Flags">
+      <h2>Feature Flags</h2>
+      <table data-review-table="feature-flags" data-editable="true">
+        <thead>
+          <tr>
+            <th data-col="flag" data-type="text">Flag</th>
+            <th data-col="rollout_pct" data-type="number">Rollout %</th>
+            <th data-col="mode" data-type="select" data-options="off,canary,on">Mode</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr data-row-id="dual-key-auth">
+            <td>dual_key_auth</td>
+            <td>100</td>
+            <td>on</td>
+          </tr>
+          <tr data-row-id="new-checkout-ui">
+            <td>new_checkout_ui</td>
+            <td>10</td>
+            <td>canary</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+</body>
+</html>

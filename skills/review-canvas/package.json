@@ -1,0 +1,41 @@
+{
+  "name": "review-canvas",
+  "version": "0.1.0",
+  "description": "Zero-dependency live interactive review canvas and Agent Skill for documents, media, test suites, and editable tables.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "bin": {
+    "review-canvas": "./bin/review-canvas.mjs"
+  },
+  "exports": {
+    ".": "./server/bridge.mjs",
+    "./inject": "./server/inject.mjs"
+  },
+  "scripts": {
+    "bundle": "node scripts/bundle.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "showcase": "node bin/review-canvas.mjs serve examples/showcase.html --media-root examples"
+  },
+  "keywords": [
+    "agent-skill",
+    "review",
+    "annotation",
+    "canvas",
+    "t3-code",
+    "claude-code",
+    "codex",
+    "zero-dependency"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/IamMohitM/skills.git",
+    "directory": "skills/review-canvas"
+  },
+  "homepage": "https://github.com/IamMohitM/skills/tree/main/skills/review-canvas",
+  "bugs": {
+    "url": "https://github.com/IamMohitM/skills/issues"
+  }
+}

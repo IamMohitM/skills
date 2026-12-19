@@ -1,0 +1,491 @@
+/* review-canvas Core — targeting, text-selection capture, table diffing, state & Markdown/JSON serializer */
+(function (root) {
+  const clipText = (s, n = 90) => {
+    const clean = String(s || "").replace(/\s+/g, " ").trim();
+    return clean.length > n ? clean.slice(0, n - 1) + "…" : clean;
+  };
+
+  const slugify = (s) =>
+    String(s || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "item";
+
+  const isUiNode = (node) =>
+    !node ||
+    !(typeof Element !== "undefined" && node instanceof Element) ||
+    !!node.closest(".ra-ui, .ra-pin, .ra-selection-pill, .ra-test-bar, .ra-test-case-bar, .ra-table-controls");
+
+  const isMedia = (node) => {
+    if (!node || !node.tagName) return false;
+    if (!/^(IMG|VIDEO|CANVAS|SVG)$/i.test(node.tagName)) return false;
+    if (node.classList && node.classList.contains("ra-shape-svg")) return false;
+    if (node.closest && node.closest(".ra-ui")) return false;
+    return true;
+  };
+
+  const cssEscape = (val) => {
+    if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(val);
+    return String(val).replace(/([^\w-])/g, "\\$1");
+  };
+
+  const cssPath = (node) => {
+    if (!node || !(typeof Element !== "undefined" && node instanceof Element)) return "";
+    if (node.hasAttribute("data-test-case")) {
+      return `[data-test-case="${cssEscape(node.getAttribute("data-test-case"))}"]`;
+    }
+    if (node.hasAttribute("data-review-table")) {
+      return `[data-review-table="${cssEscape(node.getAttribute("data-review-table"))}"]`;
+    }
+    if (node.hasAttribute("data-review-item") && !node.id) {
+      return `[data-review-item="${cssEscape(node.getAttribute("data-review-item"))}"]`;
+    }
+    const parts = [];
+    let cur = node;
+    while (cur && cur.nodeType === 1 && cur !== document.body && cur.id !== "ra-content-root" && parts.length < 7) {
+      if (cur.id) {
+        parts.unshift("#" + cssEscape(cur.id));
+        break;
+      }
+      if (cur.hasAttribute("data-review-item")) {
+        parts.unshift(`[data-review-item="${cssEscape(cur.getAttribute("data-review-item"))}"]`);
+        break;
+      }
+      if (cur.hasAttribute("data-test-case")) {
+        parts.unshift(`[data-test-case="${cssEscape(cur.getAttribute("data-test-case"))}"]`);
+        break;
+      }
+      let idx = 1;
+      let sib = cur.previousElementSibling;
+      while (sib) {
+        if (sib.tagName === cur.tagName) idx++;
+        sib = sib.previousElementSibling;
+      }
+      parts.unshift(`${cur.tagName.toLowerCase()}:nth-of-type(${idx})`);
+      cur = cur.parentElement;
+    }
+    return parts.join(" > ");
+  };
+
+  const DEFAULT_VERDICTS = [
+    { value: "approve", label: "Approve" },
+    { value: "tweaks", label: "Needs tweaks" },
+    { value: "reject", label: "Reject" },
+  ];
+
+  const TEST_VERDICTS = [
+    { value: "real-bug", label: "Real bug" },
+    { value: "update-test", label: "Update test" },
+    { value: "flaky", label: "Flaky" },
+    { value: "verified", label: "Verified" },
+  ];
+
+  const parseVerdictChoices = (attrVal, fallback = DEFAULT_VERDICTS) => {
+    if (!attrVal) return fallback;
+    const trimmed = String(attrVal).trim();
+    if (!trimmed) return fallback;
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed) && parsed.length) {
+        return parsed.map((entry) =>
+          typeof entry === "string"
+            ? { value: slugify(entry), label: entry }
+            : { value: slugify(entry.value || entry.label), label: String(entry.label || entry.value) }
+        );
+      }
+    } catch (_) {}
+    const parts = trimmed.split(",").map((s) => s.trim()).filter(Boolean);
+    if (!parts.length) return fallback;
+    return parts.map((lbl) => ({ value: slugify(lbl), label: lbl }));
+  };
+
+  const resolveItemContext = (node, defaultFps = 24) => {
+    const testCase = node && node.closest ? node.closest("[data-test-case]") : null;
+    if (testCase) {
+      const itemId = testCase.getAttribute("data-test-case") || "test-case";
+      const heading = testCase.querySelector("h1, h2, h3, h4, .test-title, strong");
+      const itemLabel =
+        testCase.getAttribute("data-review-label") ||
+        (heading ? clipText(heading.textContent, 60) : itemId);
+      const fps = Number(testCase.getAttribute("data-review-fps") || defaultFps);
+      return { itemId, itemLabel, fps, host: testCase, isTestCase: true };
+    }
+    const host =
+      node && node.closest
+        ? node.closest("[data-review-item], [data-review-table], section[id], article[id], .card")
+        : null;
+    if (!host) {
+      return {
+        itemId: "general",
+        itemLabel: (typeof document !== "undefined" && document.title) || "Page",
+        fps: defaultFps,
+        host: null,
+        isTestCase: false,
+      };
+    }
+    const itemId =
+      host.getAttribute("data-review-item") ||
+      host.getAttribute("data-review-table") ||
+      host.id ||
+      "section";
+    const heading = host.querySelector("h1, h2, h3, h4");
+    const itemLabel =
+      host.getAttribute("data-review-label") ||
+      (heading ? clipText(heading.textContent, 60) : itemId);
+    const fps = Number(host.getAttribute("data-review-fps") || defaultFps);
+    return { itemId, itemLabel, fps, host, isTestCase: false };
+  };
+
+  const resolveTargetElement = (raw) => {
+    if (!raw || !(typeof Element !== "undefined" && raw instanceof Element) || isUiNode(raw)) return null;
+    if (isMedia(raw)) return raw;
+    const svgAncestor = raw.closest("svg");
+    if (svgAncestor && isMedia(svgAncestor)) return svgAncestor;
+    const cap = raw.closest("figcaption");
+    if (cap) return cap;
+    const explicit = raw.closest("[data-review-target]");
+    if (explicit) return explicit;
+    const fig = raw.closest("figure");
+    if (fig) return fig.querySelector("video, img, canvas, svg") || fig;
+    return (
+      raw.closest(
+        "[data-test-case], li, tr, p, h1, h2, h3, h4, blockquote, pre, code, .callout, .pill, [data-review-item], section, article"
+      ) || raw
+    );
+  };
+
+  const describeTarget = (target, clientX, clientY, defaultFps = 24) => {
+    const ctx = resolveItemContext(target, defaultFps);
+    const rect = target.getBoundingClientRect();
+    const media = isMedia(target);
+    const fig = target.closest ? target.closest("figure") : null;
+    const cap = fig ? fig.querySelector("figcaption") : null;
+    const explicitLabel =
+      target.getAttribute("data-review-target") ||
+      (fig && fig.getAttribute("data-review-target")) ||
+      (cap && clipText(cap.textContent, 60)) ||
+      target.getAttribute("alt") ||
+      target.getAttribute("aria-label") ||
+      (media ? target.tagName.toLowerCase() : `${target.tagName.toLowerCase()} block`);
+
+    const info = {
+      kind: media ? "pin" : "element",
+      itemId: ctx.itemId,
+      itemLabel: ctx.itemLabel,
+      targetLabel: explicitLabel,
+      selector: cssPath(target),
+      src: media ? target.getAttribute("src") || "" : "",
+      quote: media ? "" : clipText(target.textContent, 120),
+    };
+    if (media && rect.width > 0 && rect.height > 0) {
+      info.xPct = Math.max(0, Math.min(100, Math.round(((clientX - rect.left) / rect.width) * 1000) / 10));
+      info.yPct = Math.max(0, Math.min(100, Math.round(((clientY - rect.top) / rect.height) * 1000) / 10));
+      if (target.tagName === "VIDEO" && !Number.isNaN(target.currentTime)) {
+        info.timeSec = Math.round(target.currentTime * 100) / 100;
+        info.frame = Math.max(1, Math.round(target.currentTime * ctx.fps) + 1);
+        info.fps = ctx.fps;
+      }
+    }
+    return info;
+  };
+
+  const describeSelection = (range, defaultFps = 24) => {
+    if (!range || range.collapsed) return null;
+    const exactQuote = String(range.toString() || "").replace(/\s+/g, " ").trim();
+    if (!exactQuote) return null;
+    const common =
+      range.commonAncestorContainer.nodeType === 1
+        ? range.commonAncestorContainer
+        : range.commonAncestorContainer.parentElement;
+    if (!common || isUiNode(common)) return null;
+    const ctx = resolveItemContext(common, defaultFps);
+    const blockEl =
+      common.closest("p, li, pre, code, blockquote, td, th, h1, h2, h3, h4, [data-test-case], [data-review-item]") ||
+      common;
+    const fullText = String(blockEl.textContent || "").replace(/\s+/g, " ");
+    const idx = fullText.indexOf(exactQuote);
+    const prefix = idx > 0 ? fullText.slice(Math.max(0, idx - 32), idx).trimStart() : "";
+    const suffix =
+      idx >= 0 ? fullText.slice(idx + exactQuote.length, idx + exactQuote.length + 32).trimEnd() : "";
+    const heading =
+      ctx.host && ctx.host.querySelector("h1, h2, h3, h4")
+        ? clipText(ctx.host.querySelector("h1, h2, h3, h4").textContent, 60)
+        : blockEl.tagName.toLowerCase();
+
+    return {
+      kind: "selection",
+      itemId: ctx.itemId,
+      itemLabel: ctx.itemLabel,
+      targetLabel: heading || ctx.itemLabel,
+      selector: cssPath(blockEl),
+      exactQuote: clipText(exactQuote, 240),
+      prefix,
+      suffix,
+      quote: clipText(exactQuote, 240),
+      src: "",
+    };
+  };
+
+  /* Pure Table Diff Engine */
+  const normalizeCellVal = (v) => String(v == null ? "" : v).trim();
+
+  const computeTableDiff = (initialSnapshot, currentSnapshot) => {
+    const tableId = (currentSnapshot && currentSnapshot.tableId) || (initialSnapshot && initialSnapshot.tableId) || "table";
+    const label = (currentSnapshot && currentSnapshot.label) || (initialSnapshot && initialSnapshot.label) || tableId;
+    const cols = (currentSnapshot && currentSnapshot.columns) || (initialSnapshot && initialSnapshot.columns) || [];
+    const initRows = new Map(((initialSnapshot && initialSnapshot.rows) || []).map((r) => [r.rowId, r]));
+    const currRows = (currentSnapshot && currentSnapshot.rows) || [];
+
+    const edits = [];
+    const added = [];
+    const deleted = [];
+
+    currRows.forEach((row) => {
+      const orig = initRows.get(row.rowId);
+      if (!orig) {
+        if (!row.deleted) {
+          added.push({
+            rowId: row.rowId,
+            values: { ...row.values },
+          });
+        }
+        return;
+      }
+      if (row.deleted) {
+        deleted.push({
+          rowId: row.rowId,
+          values: { ...orig.values },
+        });
+        return;
+      }
+      const keys = cols.length ? cols : Array.from(new Set([...Object.keys(orig.values || {}), ...Object.keys(row.values || {})]));
+      keys.forEach((col) => {
+        const from = normalizeCellVal(orig.values ? orig.values[col] : "");
+        const to = normalizeCellVal(row.values ? row.values[col] : "");
+        if (from !== to) {
+          edits.push({
+            rowId: row.rowId,
+            col,
+            from,
+            to,
+          });
+        }
+      });
+    });
+
+    // Rows completely removed from currentSnapshot array
+    const currIds = new Set(currRows.map((r) => r.rowId));
+    initRows.forEach((orig, rowId) => {
+      if (!currIds.has(rowId)) {
+        deleted.push({
+          rowId,
+          values: { ...orig.values },
+        });
+      }
+    });
+
+    return {
+      tableId,
+      label,
+      edits,
+      added,
+      deleted,
+      hasChanges: edits.length > 0 || added.length > 0 || deleted.length > 0,
+      changeCount: edits.length + added.length + deleted.length,
+    };
+  };
+
+  const formatRowObject = (values) => {
+    const entries = Object.entries(values || {}).map(([k, v]) => {
+      const num = v !== "" && !Number.isNaN(Number(v)) ? Number(v) : null;
+      return `${k}: ${num !== null && String(num) === String(v).trim() ? num : JSON.stringify(String(v))}`;
+    });
+    return `{ ${entries.join(", ")} }`;
+  };
+
+  const formatTableDiffMarkdown = (tableDiffs) => {
+    const active = (tableDiffs || []).filter((d) => d && d.hasChanges);
+    if (!active.length) return [];
+    const lines = [];
+    active.forEach((d) => {
+      lines.push(`## Table Edits (\`${d.tableId}\`)`);
+      d.edits.forEach((e) => {
+        lines.push(`- Row \`${e.rowId}\` · \`${e.col}\`: \`${e.from}\` → \`${e.to}\``);
+      });
+      d.added.forEach((a) => {
+        lines.push(`- Added Row \`${a.rowId}\`: \`${formatRowObject(a.values)}\``);
+      });
+      d.deleted.forEach((del) => {
+        lines.push(`- Deleted Row \`${del.rowId}\`: \`${formatRowObject(del.values)}\``);
+      });
+      lines.push("");
+    });
+    return lines;
+  };
+
+  const shapeList = (t) =>
+    root.__ReviewAnnotatorDraw && t && Array.isArray(t.shapes) && t.shapes.length
+      ? root.__ReviewAnnotatorDraw.describeShapes(t.shapes)
+      : [];
+
+  const formatTargetSummary = (t) => {
+    if (!t) return "General";
+    const parts = [`[${t.itemLabel || "Page"}]`, t.targetLabel];
+    if (t.frame != null) parts.push(`frame ${t.frame} (${Number(t.timeSec).toFixed(2)}s)`);
+    if (t.xPct != null) parts.push(`(${t.xPct}%, ${t.yPct}%)`);
+    if (t.exactQuote) parts.push(`"${clipText(t.exactQuote, 44)}"`);
+    const sh = shapeList(t);
+    if (sh.length) parts.push(`${sh.length} drawn mark${sh.length > 1 ? "s" : ""}`);
+    return parts.filter(Boolean).join(" · ");
+  };
+
+  const loadState = (storageKey) => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(storageKey) || "");
+      if (parsed && Array.isArray(parsed.comments)) {
+        return {
+          verdicts: parsed.verdicts || {},
+          verdictLabels: parsed.verdictLabels || {},
+          comments: parsed.comments,
+        };
+      }
+    } catch (_) {}
+    return { verdicts: {}, verdictLabels: {}, comments: [] };
+  };
+
+  const saveState = (storageKey, state) => {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(state));
+    } catch (_) {}
+  };
+
+  const collectItemLabels = () => {
+    const map = {};
+    if (typeof document === "undefined") return map;
+    document.querySelectorAll("[data-review-item], [data-test-case]").forEach((node) => {
+      const id = node.getAttribute("data-test-case") || node.getAttribute("data-review-item");
+      if (!id) return;
+      const heading = node.querySelector("h1, h2, h3, h4, .test-title, strong");
+      map[id] = node.getAttribute("data-review-label") || (heading ? clipText(heading.textContent, 60) : id);
+    });
+    return map;
+  };
+
+  const buildFeedbackPayload = ({
+    title,
+    mode = "batch",
+    sessionId = "local",
+    state = { verdicts: {}, verdictLabels: {}, comments: [] },
+    commentsOverride = null,
+    verdictsOverride = null,
+    tableDiffs = [],
+    pngMap = {},
+    itemLabels = null,
+  } = {}) => {
+    const docTitle = title || (typeof document !== "undefined" && document.title) || "Review";
+    const comments = commentsOverride != null ? commentsOverride : state.comments || [];
+    const verdicts = verdictsOverride != null ? verdictsOverride : state.verdicts || {};
+    const vLabelMap = state.verdictLabels || {};
+    const byId = itemLabels || collectItemLabels();
+
+    const defaultLabels = {
+      approve: "Approved",
+      tweaks: "Needs tweaks",
+      reject: "Rejected",
+      "real-bug": "Real bug",
+      "update-test": "Update test",
+      flaky: "Flaky",
+      verified: "Verified",
+    };
+
+    const lines = [
+      `# Live Review Feedback: ${docTitle}`,
+      `Mode: ${mode} · Session: ${sessionId}`,
+      "",
+    ];
+
+    const vEntries = Object.entries(verdicts).filter(([, v]) => v);
+    if (vEntries.length) {
+      lines.push("## Verdicts");
+      vEntries.forEach(([id, v]) => {
+        const display = vLabelMap[id] || defaultLabels[v] || v;
+        lines.push(`- **${byId[id] || id}** (\`${id}\`): ${display}`);
+      });
+      lines.push("");
+    }
+
+    const activeTableDiffs = (tableDiffs || []).filter((d) => d && d.hasChanges);
+    if (activeTableDiffs.length) {
+      lines.push(...formatTableDiffMarkdown(activeTableDiffs));
+    }
+
+    if (comments.length || (!vEntries.length && !activeTableDiffs.length)) {
+      lines.push("## Comments");
+      if (!comments.length) {
+        lines.push("_No individual comments added._");
+      } else {
+        comments.forEach((c, i) => {
+          const t = c.target || {};
+          const meta = [];
+          if (t.frame != null) meta.push(`\`frame ${t.frame} (${Number(t.timeSec).toFixed(2)}s)\``);
+          if (t.xPct != null) meta.push(`pin \`(${t.xPct}%, ${t.yPct}%)\``);
+          if (t.exactQuote) meta.push(`selected quote: \`"${t.exactQuote}"\``);
+          if (t.src) meta.push(`file \`${t.src}\``);
+          if (c.tag) meta.push(`\`[${c.tag}]\``);
+          const pngPath = pngMap[c.id] || pngMap[i];
+          if (pngPath) meta.push(`PNG: \`${pngPath}\``);
+
+          const itemLbl = t.itemLabel || "General";
+          const targetLbl = t.targetLabel ? ` ${t.targetLabel}` : "";
+          lines.push(`${i + 1}. **[${itemLbl}]${targetLbl}**${meta.length ? " — " + meta.join(" · ") : ""}`);
+          if (t.exactQuote && (t.prefix || t.suffix)) {
+            lines.push(`   - Context: \`…${t.prefix}${t.exactQuote}${t.suffix}…\``);
+          } else if (t.quote && !t.exactQuote) {
+            lines.push(`   - Context: "${t.quote}"`);
+          }
+          const sh = shapeList(t);
+          if (sh.length) lines.push(`   - Drawn regions: ${sh.map((s) => `\`${s}\``).join("; ")}`);
+          lines.push(`   > ${String(c.text || "").replace(/\n/g, "\n   > ")}`);
+        });
+      }
+      lines.push("");
+    }
+
+    const markdown = lines.join("\n").trimEnd() + "\n";
+    const json = {
+      title: docTitle,
+      mode,
+      sessionId,
+      exportedAt: new Date().toISOString(),
+      verdicts,
+      tableDiffs: activeTableDiffs,
+      comments,
+    };
+    return { markdown, json };
+  };
+
+  const buildMarkdown = (state, opts = {}) =>
+    buildFeedbackPayload({ ...opts, state }).markdown;
+
+  root.__ReviewAnnotatorCore = {
+    DEFAULT_VERDICTS,
+    TEST_VERDICTS,
+    clipText,
+    slugify,
+    isUiNode,
+    isMedia,
+    cssPath,
+    parseVerdictChoices,
+    resolveItemContext,
+    resolveTargetElement,
+    describeTarget,
+    describeSelection,
+    computeTableDiff,
+    formatTableDiffMarkdown,
+    formatTargetSummary,
+    loadState,
+    saveState,
+    buildFeedbackPayload,
+    buildMarkdown,
+  };
+})(typeof window !== "undefined" ? window : globalThis);

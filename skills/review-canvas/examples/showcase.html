@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Release Readiness Review — Billing API v2</title>
+<style>
+  :root {
+    --page-bg: var(--background, #f8fafc);
+    --page-fg: var(--foreground, #0f172a);
+    --page-card: var(--card, #ffffff);
+    --page-muted: var(--muted, #f1f5f9);
+    --page-muted-fg: var(--muted-foreground, #475569);
+    --page-border: var(--border, #e2e8f0);
+    --page-primary: var(--primary, #2563eb);
+    --page-radius: var(--radius, 12px);
+    --page-font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+    --page-mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page-bg: var(--background, #0b1120);
+      --page-fg: var(--foreground, #e2e8f0);
+      --page-card: var(--card, #111827);
+      --page-muted: var(--muted, #1e293b);
+      --page-muted-fg: var(--muted-foreground, #94a3b8);
+      --page-border: var(--border, #334155);
+      --page-primary: var(--primary, #3b82f6);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--page-bg);
+    color: var(--page-fg);
+    font-family: var(--page-font);
+    line-height: 1.55;
+  }
+  .rc-topbar {
+    background: var(--page-card);
+    border-bottom: 1px solid var(--page-border);
+    padding: 16px 20px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .rc-topbar h1 { margin: 0; font-size: 19px; }
+  .rc-topbar p { margin: 3px 0 0; font-size: 13px; color: var(--page-muted-fg); }
+  .rc-nav { display: flex; flex-wrap: wrap; gap: 6px; }
+  .rc-nav a {
+    text-decoration: none;
+    color: var(--page-fg);
+    background: var(--page-muted);
+    border: 1px solid var(--page-border);
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  main {
+    max-width: 1040px;
+    margin: 20px auto;
+    padding: 0 16px 96px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  .card {
+    background: var(--page-card);
+    border: 1px solid var(--page-border);
+    border-radius: var(--page-radius);
+    padding: 18px;
+  }
+  .card-head h2 { margin: 0; font-size: 16.5px; }
+  .card-head p { margin: 4px 0 0; font-size: 13px; color: var(--page-muted-fg); }
+  .card-body { margin-top: 12px; }
+  pre {
+    margin: 10px 0 0;
+    padding: 12px;
+    border-radius: 8px;
+    background: var(--page-muted);
+    border: 1px solid var(--page-border);
+    overflow-x: auto;
+    font: 12px/1.5 var(--page-mono);
+  }
+  .callout {
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--page-border);
+    border-left: 4px solid var(--page-primary);
+    background: var(--page-muted);
+    font-size: 13px;
+    margin: 10px 0;
+  }
+  .media-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+  figure { margin: 0; }
+  figcaption {
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--page-muted-fg);
+  }
+  .test-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+  .test-meta {
+    margin-left: auto;
+    font: 11.5px/1 var(--page-mono);
+    color: var(--page-muted-fg);
+  }
+</style>
+</head>
+<body>
+  <header class="rc-topbar">
+    <div>
+      <h1>Release Readiness Review — Billing API v2</h1>
+      <p>Select text to comment, press C to pin, press D to sketch on visuals, triage tests, or edit table cells.</p>
+    </div>
+    <nav class="rc-nav">
+      <a href="#rollout-plan">Rollout Plan</a>
+      <a href="#visual-diff">Visual Diff</a>
+      <a href="#test-suite">Test Suite</a>
+      <a href="#rate-limits-card">Rate Limits</a>
+    </nav>
+  </header>
+
+  <main>
+    <!-- 1. Document & Section Annotations -->
+    <section class="card" id="rollout-plan" data-review-item="rollout-plan" data-review-label="Plan · Rollout Strategy">
+      <div class="card-head">
+        <h2>1. Rollout Strategy &amp; Architecture Plan</h2>
+        <p>Highlight any phrase below to open the selection comment pill, or click any block in Pin mode.</p>
+      </div>
+      <div class="card-body">
+        <p>
+          During the cutover, the orchestrator will migrate all tenants in a single window while draining active
+          webhook deliveries from the legacy queue. Idempotency keys are preserved for 24 hours across both clusters.
+        </p>
+        <div class="callout">
+          <strong>Rollback Guard:</strong> Automatic fallback triggers if 5xx error rate exceeds <code>0.5%</code> over a 3-minute sliding window.
+        </div>
+        <pre><code>export async function enforceQuota(tenantId, planLimits) {
+  const usage = await redis.incr(`quota:${tenantId}:${minuteBucket()}`);
+  if (usage > planLimits.requests_per_min) {
+    return { allowed: false, retryAfterSec: 60 - new Date().getSeconds() };
+  }
+  return { allowed: true, remaining: planLimits.requests_per_min - usage };
+}</code></pre>
+      </div>
+    </section>
+
+    <!-- 2. Media & Visual Diffs -->
+    <section class="card" id="visual-diff" data-review-item="visual-diff" data-review-label="Hero Layout & Visual Diff">
+      <div class="card-head">
+        <h2>2. Visual Diff &amp; Sketchable Mockup</h2>
+        <p>Press <strong>D</strong> and click the mobile mockup to draw circles/arrows, or drag the Before/After slider.</p>
+      </div>
+      <div class="card-body">
+        <div class="media-grid">
+          <figure data-review-target="Mobile Checkout Screen (390px)">
+            <svg viewBox="0 0 360 260" width="100%" style="border-radius:10px;border:1px solid var(--page-border);display:block;background:#0f172a" aria-label="Mobile Checkout Mockup">
+              <rect x="0" y="0" width="360" height="44" fill="#1e293b" />
+              <text x="18" y="27" fill="#f8fafc" font-family="sans-serif" font-size="14" font-weight="700">Checkout · Pro Plan</text>
+              <rect x="18" y="60" width="324" height="72" rx="10" fill="#1e293b" stroke="#334155" />
+              <text x="34" y="88" fill="#e2e8f0" font-family="sans-serif" font-size="15" font-weight="700">$49 / month</text>
+              <text x="34" y="112" fill="#94a3b8" font-family="sans-serif" font-size="12">120 req/min · Priority webhooks · Audit log</text>
+              <rect x="18" y="148" width="324" height="36" rx="8" fill="#1e293b" stroke="#334155" />
+              <text x="34" y="171" fill="#94a3b8" font-family="sans-serif" font-size="12">Card ending in •••• 4242</text>
+              <rect x="18" y="202" width="324" height="40" rx="8" fill="#2563eb" />
+              <text x="180" y="227" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="13" font-weight="700">Confirm Upgrade</text>
+            </svg>
+            <figcaption>Mobile Checkout Screen (390px) — click in Draw mode (D) to mark up.</figcaption>
+          </figure>
+
+          <div>
+            <div data-review-compare="checkout-compare" data-before-label="Before (v1)" data-after-label="After (v2)">
+              <svg viewBox="0 0 360 260" width="100%" style="display:block;background:#1e293b" aria-label="Before v1">
+                <rect x="0" y="0" width="360" height="260" fill="#1e293b" />
+                <text x="20" y="34" fill="#94a3b8" font-family="sans-serif" font-size="13" font-weight="600">Legacy Billing Summary</text>
+                <rect x="20" y="52" width="320" height="44" rx="4" fill="#334155" />
+                <text x="32" y="79" fill="#cbd5e1" font-family="monospace" font-size="12">PLAN: PRO_MONTHLY ($49.00)</text>
+                <rect x="20" y="110" width="320" height="44" rx="4" fill="#334155" />
+                <text x="32" y="137" fill="#cbd5e1" font-family="monospace" font-size="12">QUOTA: 60 REQ/MIN</text>
+                <rect x="20" y="198" width="150" height="38" rx="4" fill="#475569" />
+                <text x="95" y="222" text-anchor="middle" fill="#f8fafc" font-family="sans-serif" font-size="12">Submit</text>
+              </svg>
+              <svg viewBox="0 0 360 260" width="100%" style="display:block;background:#0f172a" aria-label="After v2">
+                <rect x="0" y="0" width="360" height="260" fill="#0f172a" />
+                <text x="20" y="34" fill="#60a5fa" font-family="sans-serif" font-size="13" font-weight="700">Billing Summary v2</text>
+                <rect x="20" y="52" width="320" height="58" rx="10" fill="#172554" stroke="#3b82f6" />
+                <text x="34" y="77" fill="#f8fafc" font-family="sans-serif" font-size="15" font-weight="700">Pro Plan · $49/mo</text>
+                <text x="34" y="97" fill="#93c5fd" font-family="sans-serif" font-size="12">120 req/min · Instant burst headroom</text>
+                <rect x="20" y="126" width="320" height="44" rx="10" fill="#064e3b" stroke="#10b981" />
+                <text x="34" y="153" fill="#a7f3d0" font-family="sans-serif" font-size="12" font-weight="600">✓ Zero-downtime proration active</text>
+                <rect x="20" y="196" width="320" height="42" rx="10" fill="#2563eb" />
+                <text x="180" y="222" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="13" font-weight="700">Confirm Upgrade</text>
+              </svg>
+            </div>
+            <figcaption>Drag the slider handle (or use Left/Right keys) to compare v1 vs v2.</figcaption>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Generated Test Suite -->
+    <section class="card" id="test-suite" data-review-tests="billing-suite" data-review-item="billing-suite" data-review-label="Billing Test Suite">
+      <div class="card-head">
+        <h2>3. Generated Test Suite Triage</h2>
+        <p>Filter by status, inspect failure traces, and mark verdicts or send a targeted comment directly.</p>
+      </div>
+      <div class="card-body">
+        <article data-test-case="test-auth-01" data-status="pass" data-review-label="JWT Token Refresh">
+          <div class="test-head">
+            <strong class="test-title">refreshes expired session token before billing mutation</strong>
+            <span class="test-meta">42ms</span>
+          </div>
+          <div data-test-details>
+            <pre>PASS tests/auth.test.mjs — refreshed token rotated cleanly with 0 dropped requests.</pre>
+          </div>
+        </article>
+
+        <article data-test-case="test-auth-02" data-status="fail" data-review-label="Auth Middleware">
+          <div class="test-head">
+            <strong class="test-title">rejects revoked API keys within 5s propagation budget</strong>
+            <span class="test-meta">318ms</span>
+          </div>
+          <div data-test-details>
+            <pre>AssertionError: Expected HTTP 401 for revoked key sk_live_9821, received HTTP 200
+  at verifyRevocation (src/middleware/auth.ts:84:14)
+  Diff:
+  - status: 401 (cache invalidated)
+  + status: 200 (stale LRU entry TTL=60s)</pre>
+          </div>
+        </article>
+
+        <article data-test-case="test-quota-03" data-status="fail" data-review-label="Rate Limiter Burst">
+          <div class="test-head">
+            <strong class="test-title">returns Retry-After header when pro-tier exceeds burst limit</strong>
+            <span class="test-meta">129ms</span>
+          </div>
+          <div data-test-details>
+            <pre>AssertionError: Expected header "retry-after" to be numeric seconds, got undefined
+  at checkBurst (src/quota/limiter.ts:47:9)</pre>
+          </div>
+        </article>
+
+        <article data-test-case="test-webhook-04" data-status="pass" data-review-label="Webhook Signature">
+          <div class="test-head">
+            <strong class="test-title">verifies HMAC-SHA256 webhook signatures in constant time</strong>
+            <span class="test-meta">18ms</span>
+          </div>
+          <div data-test-details>
+            <pre>PASS tests/webhooks.test.mjs — timingSafeEqual verified across 50 payloads.</pre>
+          </div>
+        </article>
+
+        <article data-test-case="test-invoice-05" data-status="skip" data-review-label="PDF Tax Breakdown">
+          <div class="test-head">
+            <strong class="test-title">renders VAT line items for EU enterprise invoices</strong>
+            <span class="test-meta">skipped</span>
+          </div>
+          <div data-test-details>
+            <pre>SKIP: Waiting on sandbox tax provider fixture update (#412).</pre>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 4. Editable Table -->
+    <section class="card" id="rate-limits-card" data-review-item="rate-limits-card" data-review-label="Rate Limits Matrix">
+      <div class="card-head">
+        <h2>4. Editable Rate Limits Matrix</h2>
+        <p>Click any cell to edit, add or soft-delete rows, and sort columns — only diffs are sent back to the agent.</p>
+      </div>
+      <div class="card-body">
+        <table data-review-table="rate-limits" data-review-label="Rate Limits" data-editable="true">
+          <thead>
+            <tr>
+              <th data-col="plan" data-type="text">Plan</th>
+              <th data-col="requests_per_min" data-type="number">Req / Min</th>
+              <th data-col="burst_limit" data-type="number">Burst</th>
+              <th data-col="enforcement" data-type="select" data-options="hard,soft,shadow">Enforcement</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr data-row-id="free-tier">
+              <td>Free</td>
+              <td>20</td>
+              <td>30</td>
+              <td>hard</td>
+            </tr>
+            <tr data-row-id="pro-tier">
+              <td>Pro</td>
+              <td>60</td>
+              <td>90</td>
+              <td>hard</td>
+            </tr>
+            <tr data-row-id="team-tier">
+              <td>Team</td>
+              <td>250</td>
+              <td>400</td>
+              <td>soft</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,4 @@
+node_modules/
+.review-canvas/
+.DS_Store
+*.log
