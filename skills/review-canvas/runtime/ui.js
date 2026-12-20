@@ -14,10 +14,26 @@
   const bridgeBase = bridge && typeof bridge.url === "string" ? bridge.url.replace(/\/$/, "") : "";
   const sessionId = (bridge && bridge.sessionId) || "local";
 
-  const reviewId = cfg.reviewId || location.pathname + "::" + document.title;
-  const storageKey = "review-canvas::" + reviewId;
+  let reviewId = cfg.reviewId || location.pathname + "::" + document.title;
+  let storageKey = "review-canvas::" + reviewId;
   const defaultFps = Number(cfg.defaultFps || 24);
   const tagChoices = cfg.tags || ["UX", "Logic", "Copy", "Bug", "Design", "Question"];
+
+  let workspaceTabs = isLive() && Array.isArray(bridge.tabs) ? bridge.tabs.slice() : [];
+  let activeTabId = (isLive() && bridge.activeTab) || (workspaceTabs[0] && workspaceTabs[0].id) || null;
+  let multiTabMode = Boolean(isLive() && (bridge.multiTab || workspaceTabs.length > 1));
+  const updatedTabs = new Set();
+  const tabScrolls = new Map();
+  const tabHashes = new Map();
+  workspaceTabs.forEach((t) => {
+    if (t && t.id && t.hash) tabHashes.set(t.id, t.hash);
+  });
+  let switchingTab = false;
+
+  const getActiveTabMeta = () => {
+    if (!multiTabMode && workspaceTabs.length <= 1) return null;
+    return workspaceTabs.find((t) => t.id === activeTabId) || null;
+  };
 
   let state = core.loadState(storageKey);
   let commentMode = false;
@@ -130,19 +146,51 @@
   };
   const save = () => core.saveState(storageKey, state);
 
-  /* Wrap existing document body content into #ra-content-root so SSE updates preserve .ra-ui nodes */
+  /* Hoist runtime stylesheet into <head> and tag initial author <style> nodes so tab swaps / SSE hot-updates never wipe runtime CSS */
+  document.querySelectorAll("style").forEach((s) => {
+    if (s.hasAttribute("data-rc-runtime-style")) {
+      if (document.head && s.parentNode !== document.head) {
+        document.head.appendChild(s);
+      }
+      return;
+    }
+    if (!s.hasAttribute("data-rc-hot-style")) {
+      s.setAttribute("data-rc-author-style", "1");
+    }
+  });
+
+  /* Wrap existing document body content into #ra-content-root so SSE/tab updates preserve .ra-ui and runtime style nodes */
   let contentRoot = document.getElementById("ra-content-root");
   if (!contentRoot) {
     contentRoot = el("div");
     contentRoot.id = "ra-content-root";
     const movable = [];
     Array.from(document.body.childNodes).forEach((n) => {
-      if (n.nodeType === 1 && (n.tagName === "SCRIPT" || n.classList.contains("ra-ui"))) return;
+      if (
+        n.nodeType === 1 &&
+        (n.tagName === "SCRIPT" ||
+          n.classList.contains("ra-ui") ||
+          n.hasAttribute("data-rc-runtime-style") ||
+          n.hasAttribute("data-rc-hot-style"))
+      ) {
+        return;
+      }
       movable.push(n);
     });
     document.body.insertBefore(contentRoot, document.body.firstChild);
     movable.forEach((n) => contentRoot.appendChild(n));
   }
+
+  /* Multi-Tab Live Studio Workspace Bar (shown when >1 tabs or directory workspace) */
+  const tabBar = el("nav", "ra-tabbar ra-ui");
+  tabBar.setAttribute("aria-label", "Review Workspace Tabs");
+  const tabBrand = el("div", "ra-tabbar-brand");
+  const tabLiveDot = el("span", "ra-live-dot");
+  tabBrand.append(tabLiveDot, el("span", "ra-tabbar-title", "Studio"));
+  const tabListEl = el("div", "ra-tablist");
+  tabListEl.setAttribute("role", "tablist");
+  tabBar.append(tabBrand, tabListEl);
+  document.body.insertBefore(tabBar, contentRoot);
 
   const hoverBox = el("div", "ra-hover-box ra-ui");
   const hoverTag = el("div", "ra-hover-tag");
@@ -414,6 +462,7 @@
       core.buildFeedbackPayload({
         mode: "batch",
         sessionId,
+        tab: getActiveTabMeta(),
         state,
         tableDiffs: getTableDiffs(),
       });
@@ -452,9 +501,11 @@
     refreshToolbar();
     try {
       const attachments = draw ? await draw.renderAnnotatedAttachments(commentsToSend) : [];
+      const activeTab = getActiveTabMeta();
       const payload = core.buildFeedbackPayload({
         mode,
         sessionId,
+        tab: activeTab,
         state,
         commentsOverride: commentsToSend,
         verdictsOverride: verdictsToSend,
@@ -468,6 +519,8 @@
           sessionId,
           mode,
           title: payload.json.title,
+          tabId: activeTab ? activeTab.id : null,
+          tabLabel: activeTab ? activeTab.label : null,
           markdown: payload.markdown,
           verdicts: verdictsToSend,
           verdictLabels: state.verdictLabels || {},
@@ -915,9 +968,121 @@
     }
   };
 
+  const getTabPendingCount = (tab) => {
+    if (!tab) return 0;
+    if (tab.id === activeTabId) {
+      const unsent = state.comments.filter((c) => !c.sent).length;
+      const verdicts = Object.keys(state.verdicts || {}).length;
+      const tableEdits = getTableDiffs().reduce((sum, d) => sum + d.changeCount, 0);
+      return unsent + verdicts + tableEdits;
+    }
+    if (!tab.reviewId) return 0;
+    const saved = core.loadState("review-canvas::" + tab.reviewId);
+    const unsent = (saved.comments || []).filter((c) => !c.sent).length;
+    const verdicts = Object.keys(saved.verdicts || {}).length;
+    return unsent + verdicts;
+  };
+
+  const renderTabBar = () => {
+    const show = isLive() && (multiTabMode || workspaceTabs.length > 1);
+    tabBar.classList.toggle("ra-tabbar-visible", show);
+    document.body.classList.toggle("ra-has-tabbar", show);
+    if (!show) return;
+    tabLiveDot.classList.toggle("ra-disconnected", !sseConnected);
+    tabListEl.innerHTML = "";
+    workspaceTabs.forEach((tab, idx) => {
+      const isActive = tab.id === activeTabId;
+      const btn = el("button", "ra-tab" + (isActive ? " ra-tab-active" : ""));
+      btn.type = "button";
+      btn.setAttribute("role", "tab");
+      btn.setAttribute("aria-selected", String(isActive));
+      btn.dataset.tabId = tab.id;
+      btn.title = idx < 9 ? `${tab.title || tab.label} (Alt+${idx + 1})` : tab.title || tab.label;
+      btn.appendChild(el("span", "ra-tab-label", tab.label || tab.id));
+      const pending = getTabPendingCount(tab);
+      if (pending > 0) {
+        btn.appendChild(el("span", "ra-tab-count", String(pending)));
+      }
+      if (!isActive && updatedTabs.has(tab.id)) {
+        const dot = el("span", "ra-tab-updated-dot");
+        dot.title = "Updated by agent";
+        btn.appendChild(dot);
+      }
+      btn.addEventListener("click", () => {
+        if (!isActive) switchToTab(tab.id);
+      });
+      tabListEl.appendChild(btn);
+    });
+  };
+
+  const replaceAuthorStyles = (stylesText) => {
+    document.querySelectorAll("style[data-rc-author-style]").forEach((s) => s.remove());
+    let styleTag = document.querySelector("style[data-rc-hot-style]");
+    const runtimeStyle = document.querySelector("style[data-rc-runtime-style]");
+    if (!styleTag) {
+      styleTag = document.createElement("style");
+      styleTag.setAttribute("data-rc-hot-style", "1");
+      if (runtimeStyle && runtimeStyle.parentNode === document.head) {
+        document.head.insertBefore(styleTag, runtimeStyle);
+      } else {
+        document.head.appendChild(styleTag);
+      }
+    }
+    styleTag.textContent = stylesText || "";
+  };
+
+  const switchToTab = async (tabId) => {
+    if (!isLive() || !tabId || switchingTab || tabId === activeTabId) return;
+    switchingTab = true;
+    try {
+      if (activeTabId) {
+        tabScrolls.set(activeTabId, { x: window.scrollX, y: window.scrollY });
+      }
+      closePopover();
+      if (themePopoverOpen) setThemePopoverOpen(false);
+      hoverBox.style.display = "none";
+
+      const res = await fetch(`${bridgeBase}/api/tabs/${encodeURIComponent(tabId)}`, { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (!data || !data.ok || !data.tab) throw new Error("Invalid tab response");
+
+      const t = data.tab;
+      activeTabId = t.id;
+      updatedTabs.delete(t.id);
+      if (t.hash) tabHashes.set(t.id, t.hash);
+
+      reviewId = t.reviewId || `${sessionId}::${t.id}`;
+      storageKey = "review-canvas::" + reviewId;
+      state = core.loadState(storageKey);
+
+      if (t.title) document.title = t.title;
+      replaceAuthorStyles(t.styles || "");
+      contentRoot.innerHTML = t.bodyHtml || "";
+
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("tab", t.id);
+        window.history.replaceState(null, "", url.toString());
+      } catch (_) {}
+
+      if (blocks) blocks.enhanceAll(contentRoot);
+      injectVerdictBars();
+      refreshAll();
+
+      const savedScroll = tabScrolls.get(t.id) || { x: 0, y: 0 };
+      requestAnimationFrame(() => window.scrollTo(savedScroll.x, savedScroll.y));
+    } catch (err) {
+      showToast(`Could not open tab: ${err.message}`);
+    } finally {
+      switchingTab = false;
+    }
+  };
+
   const refreshAll = () => {
     document.body.classList.toggle("ra-mode-on", commentMode || drawMode);
     refreshToolbar();
+    renderTabBar();
     document.querySelectorAll(".ra-vbtn[data-verdict-target]").forEach((b) => {
       const targetId = b.dataset.verdictTarget;
       const v = (state.verdicts || {})[targetId] || "";
@@ -1012,6 +1177,14 @@
   document.addEventListener("keydown", (e) => {
     if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
     if (e.target && e.target.isContentEditable) return;
+    if (e.altKey && !e.ctrlKey && !e.metaKey && /^[1-9]$/.test(e.key) && workspaceTabs.length > 1) {
+      const idx = Number(e.key) - 1;
+      if (workspaceTabs[idx]) {
+        e.preventDefault();
+        switchToTab(workspaceTabs[idx].id);
+        return;
+      }
+    }
     if (e.key === "c" || e.key === "C") togglePin();
     if (e.key === "d" || e.key === "D") toggleDraw();
     if (e.key === "Escape") {
@@ -1109,13 +1282,7 @@
     const sy = window.scrollY;
     if (msg.title) document.title = msg.title;
     if (typeof msg.styles === "string") {
-      let styleTag = document.querySelector("style[data-rc-hot-style]");
-      if (!styleTag) {
-        styleTag = document.createElement("style");
-        styleTag.setAttribute("data-rc-hot-style", "1");
-        document.head.appendChild(styleTag);
-      }
-      styleTag.textContent = msg.styles;
+      replaceAuthorStyles(msg.styles);
     }
     if (typeof msg.bodyHtml === "string") {
       contentRoot.innerHTML = msg.bodyHtml;
@@ -1135,6 +1302,32 @@
       try {
         const d = JSON.parse(e.data);
         if (d.hash) lastHash = d.hash;
+        if (Array.isArray(d.tabs)) {
+          workspaceTabs = d.tabs;
+          multiTabMode = Boolean(d.multiTab || workspaceTabs.length > 1);
+          workspaceTabs.forEach((t) => {
+            if (t && t.id && t.hash) tabHashes.set(t.id, t.hash);
+          });
+          if (!activeTabId && d.activeTab) activeTabId = d.activeTab;
+        }
+      } catch (_) {}
+      refreshToolbar();
+      renderTabBar();
+    });
+    es.addEventListener("tabs", (e) => {
+      sseConnected = true;
+      try {
+        const d = JSON.parse(e.data);
+        if (Array.isArray(d.tabs)) {
+          workspaceTabs = d.tabs;
+          multiTabMode = Boolean(d.multiTab || workspaceTabs.length > 1);
+          renderTabBar();
+          if (d.selectTab && d.selectTab !== activeTabId) {
+            switchToTab(d.selectTab);
+          } else if (activeTabId && !workspaceTabs.some((t) => t.id === activeTabId) && workspaceTabs.length) {
+            switchToTab(d.activeTab || workspaceTabs[0].id);
+          }
+        }
       } catch (_) {}
       refreshToolbar();
     });
@@ -1142,15 +1335,32 @@
       sseConnected = true;
       try {
         const d = JSON.parse(e.data);
-        if (d.hash && d.hash === lastHash) return;
+        const targetTabId = d.tabId || activeTabId;
+        if (d.tabId && d.label) {
+          const match = workspaceTabs.find((t) => t.id === d.tabId);
+          if (match) match.label = d.label;
+        }
+        if (targetTabId && activeTabId && targetTabId !== activeTabId) {
+          if (d.hash && tabHashes.get(targetTabId) === d.hash) return;
+          if (d.hash) tabHashes.set(targetTabId, d.hash);
+          updatedTabs.add(targetTabId);
+          renderTabBar();
+          showToast(`Updated tab: ${d.label || targetTabId}`);
+          return;
+        }
+        const prevHash = targetTabId ? tabHashes.get(targetTabId) : lastHash;
+        if (d.hash && d.hash === prevHash) return;
         lastHash = d.hash || lastHash;
+        if (targetTabId && d.hash) tabHashes.set(targetTabId, d.hash);
         applyHotUpdate(d);
       } catch (_) {}
       refreshToolbar();
+      renderTabBar();
     });
     es.onerror = () => {
       sseConnected = false;
       refreshToolbar();
+      renderTabBar();
     };
   }
 

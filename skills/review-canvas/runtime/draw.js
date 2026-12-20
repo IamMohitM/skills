@@ -359,6 +359,35 @@
     return canvas;
   };
 
+  const seekVideoFrame = (video, targetSec) =>
+    new Promise((resolve) => {
+      if (!video || video.tagName !== "VIDEO" || targetSec == null || Number.isNaN(Number(targetSec))) {
+        resolve(false);
+        return;
+      }
+      if (video.readyState < 1 || Math.abs(video.currentTime - Number(targetSec)) <= 0.04) {
+        resolve(false);
+        return;
+      }
+      let settled = false;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        video.removeEventListener("seeked", onSeeked);
+        clearTimeout(timer);
+        resolve(ok);
+      };
+      const onSeeked = () => finish(true);
+      const timer = setTimeout(() => finish(false), 700);
+      video.addEventListener("seeked", onSeeked, { once: true });
+      try {
+        video.pause();
+        video.currentTime = Number(targetSec);
+      } catch (_) {
+        finish(false);
+      }
+    });
+
   /* Generate per-comment annotated PNG attachments for Live Bridge upload */
   const renderAnnotatedAttachments = async (comments) => {
     const attachments = [];
@@ -373,8 +402,20 @@
         node = document.querySelector(t.selector);
       } catch (_) {}
       if (!node || !/^(IMG|VIDEO|CANVAS|SVG)$/i.test(node.tagName)) continue;
+
+      let prevVideoTime = null;
+      if (node.tagName === "VIDEO" && t.timeSec != null && node.readyState >= 1) {
+        if (Math.abs(node.currentTime - Number(t.timeSec)) > 0.04) {
+          prevVideoTime = node.currentTime;
+          await seekVideoFrame(node, Number(t.timeSec));
+        }
+      }
+
       const src = await getDrawableSource(node);
-      if (!src) continue;
+      if (!src) {
+        if (prevVideoTime != null) await seekVideoFrame(node, prevVideoTime);
+        continue;
+      }
       const maxW = 960;
       const scale = Math.min(1, maxW / Math.max(1, src.width));
       const w = Math.max(120, Math.round(src.width * scale));
@@ -390,14 +431,17 @@
           drawBadge(ctx, (t.xPct / 100) * w, (t.yPct / 100) * h, i + 1, 1);
         }
         const dataUrl = canvas.toDataURL("image/png");
+        const name = t.frame != null ? `frame-${t.frame}-pin-${i + 1}.png` : `pin-${i + 1}.png`;
         attachments.push({
           commentId: c.id,
           commentIndex: i,
-          name: `pin-${i + 1}.png`,
+          name,
           dataUrl,
         });
       } catch (_) {
         // Cross-origin or tainted canvas — skip PNG attachment gracefully
+      } finally {
+        if (prevVideoTime != null) await seekVideoFrame(node, prevVideoTime);
       }
     }
     return attachments;

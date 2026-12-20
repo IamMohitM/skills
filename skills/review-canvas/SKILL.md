@@ -1,30 +1,39 @@
 ---
 name: review-canvas
-description: Turn any coding agent into a real-time, bidirectional interactive review canvas for documents, plans, PRDs, images/videos/visual diffs, generated test suites, and editable tables. Use when presenting artifacts that benefit from pin/text-selection commenting, freehand drawing, test triage, or inline table editing with instant round-trip feedback.
+description: Turn any coding agent into a real-time, bidirectional interactive review canvas for documents, plans, PRDs, images/videos/visual diffs, generated test suites, and editable tables. Use when presenting artifacts that benefit from pin/text-selection commenting, freehand drawing, test triage, multi-tab workspace reviews, or inline table editing with instant round-trip feedback.
 ---
 
 # review-canvas — Live Interactive Review Artifact Skill
 
-Use `review-canvas` whenever the user should review, annotate, draw on, triage, or edit structured output — plans, PRDs, code diffs, UI screenshots/videos, generated test results, or editable configuration tables.
+Use `review-canvas` whenever the user should review, annotate, draw on, triage, or edit structured output — plans, PRDs, code diffs, UI screenshots/videos, generated test results, multi-artifact review workspaces, or editable configuration tables.
 
 ## 1. Choose the Right Operating Mode
 
-| Use **Live Studio Mode** (local bridge) when... | Use **Inline / Static Mode** (`html_render` or standalone `.html`) when... |
+| Use **Live Studio Mode** (local bridge or MCP) when... | Use **Inline / Static Mode** (`html_render` or standalone `.html`) when... |
 |---|---|
 | Multi-turn review where the user clicks **Send to Agent** and sees live updates without leaving the page | Quick single-turn review inside a T3 Code reply (`html_render`) or shareable offline HTML file |
-| Artifacts include `<video>` scrubbing, large image galleries, or annotated PNG exports | Content + runtime fits comfortably under T3's 512 KB `html_render` cap (runtime is ~170 KB) |
-| Reviewing large test suites or tables that will be updated iteratively on disk | User does not need a localhost server |
+| Reviewing multiple related artifacts side by side in workspace tabs (e.g. Plan + API Contract + QA Suite) | Content + runtime fits comfortably under T3's 512 KB `html_render` cap (runtime is ~182 KB) |
+| Artifacts include `<video>` scrubbing, large image galleries, or annotated PNG exports | User does not need a localhost server |
 
 ---
 
 ## 2. Live Studio Workflow (Bidirectional Agent Loop)
 
-1. **Author semantic HTML** (content only — keep it tiny; the bridge injects the runtime automatically) to a file such as `.review-canvas/review.html`.
+1. **Author semantic HTML** (content only — keep it tiny; the bridge injects the runtime automatically) to one or more files such as `.review-canvas/plan.html` and `.review-canvas/api.html` (or a directory `.review-canvas/pages/`).
 2. **Start the local bridge** in the background (zero `npm` dependencies, Node ≥ 18):
    ```bash
+   # Single artifact
    node <skill-dir>/bin/review-canvas.mjs serve .review-canvas/review.html --media-root <workspace> --json
+
+   # Multi-tab workspace (multiple files or a watched directory)
+   node <skill-dir>/bin/review-canvas.mjs serve .review-canvas/plan.html .review-canvas/api.html --media-root <workspace> --json
    ```
-   Read `url`, `port`, `sessionId`, and `stateDir` from stdout.
+   Read `url`, `port`, `sessionId`, `tabs`, and `stateDir` from stdout.
+   - To add or update tabs dynamically in a running session:
+     ```bash
+     node <skill-dir>/bin/review-canvas.mjs add-tab .review-canvas/tests.html --session <sessionId> --state-dir <stateDir> --label "QA Suite" --select
+     ```
+   - **MCP clients** with `review-canvas mcp` registered can call `review_open`, `review_add_tab`, `review_wait`, `review_status`, and `review_stop` directly.
 3. **Open the live canvas**:
    - In **T3 Code**: call `preview_open` with `target: { kind: "environment-port", port }` (or `url`).
    - In **Claude Code / Codex / terminal**: print the `http://127.0.0.1:<port>` URL for the user to open in their browser.
@@ -34,9 +43,9 @@ Use `review-canvas` whenever the user should review, annotate, draw on, triage, 
    ```
    Leave this running as a background task. Do **not** poll in a loop.
 5. **Handle wakeup**:
-   - When the user clicks **Send now** or **Send to Agent**, `wait` prints structured Markdown (verdicts, table cell diffs, pinned/selected comments, drawn shape descriptions, and saved PNG paths under `.review-canvas/exports/`) and exits `0`.
+   - When the user clicks **Send now** or **Send to Agent**, `wait` prints structured Markdown (active workspace tab, verdicts, table cell diffs, pinned/selected comments, drawn shape descriptions, and saved PNG paths under `.review-canvas/exports/`) and exits `0`.
    - Inspect any referenced `.review-canvas/exports/*.png` files with your image viewer tool if needed.
-   - Apply the requested changes to the codebase and rewrite `.review-canvas/review.html` on disk — SSE pushes the update to the open canvas automatically (preserving scroll position, active filters, and unsent drafts).
+   - Apply the requested changes to the codebase and rewrite the target `.html` file on disk — SSE pushes the update to the open canvas automatically (preserving scroll position, active filters, and unsent drafts, or showing an update dot on background tabs).
    - Re-arm `review-canvas wait` if the review is ongoing, or stop the server with `review-canvas stop --session <sessionId> --state-dir <stateDir>` when finished.
 
 ---
@@ -74,7 +83,7 @@ Write clean HTML using these `data-*` attributes; the runtime discovers and upgr
 </figure>
 
 <figure data-review-fps="30" data-review-target="Animation Preview">
-  <video src="/media/renders/preview.mp4" controls></video>
+  <video src="/media/renders/preview.mp4" controls muted playsinline></video>
 </figure>
 
 <div data-review-compare="hero-diff" data-before-label="Before" data-after-label="After">
@@ -82,7 +91,7 @@ Write clean HTML using these `data-*` attributes; the runtime discovers and upgr
   <img src="/media/after.png" alt="After" />
 </div>
 ```
-- Serve workspace files via `/media/<relative-path>` (supports HTTP `Range` for `<video>` seeking and untainted canvas PNG exports).
+- Serve workspace files via `/media/<relative-path>` (supports HTTP `Range` for `<video>` seeking and untainted frame-accurate canvas PNG exports).
 - Add `data-review-drag="true"` on any custom draggable widget so Pin mode does not hijack pointer drags.
 
 ### C. Generated Test Suites (`[data-review-tests]`)

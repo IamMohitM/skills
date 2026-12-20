@@ -46,15 +46,64 @@ function formatTimestampSlug(date = new Date()) {
   );
 }
 
-function sanitizeSlug(name) {
+function sanitizeSlug(name, fallback = "export") {
   return (
-    String(name || "export")
+    String(name || fallback)
       .toLowerCase()
-      .replace(/\.png$/i, "")
+      .replace(/\.(png|html|htm)$/i, "")
       .replace(/[^a-z0-9_-]+/g, "-")
       .replace(/^-+|-+$/g, "")
-      .slice(0, 48) || "export"
+      .slice(0, 48) || fallback
   );
+}
+
+function prettifyFilename(filePath) {
+  const base = path.basename(filePath, path.extname(filePath));
+  return base
+    .replace(/[-_]+/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase())
+    .trim() || "Review";
+}
+
+function extractTitleQuick(html) {
+  const m = String(html || "").match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (!m) return "";
+  return m[1].replace(/\s+/g, " ").trim();
+}
+
+function deriveTabLabel(filePath, html, explicitLabel) {
+  if (explicitLabel && String(explicitLabel).trim()) {
+    return String(explicitLabel).trim().slice(0, 48);
+  }
+  const title = extractTitleQuick(html);
+  if (title) {
+    return title.length > 42 ? `${title.slice(0, 41)}…` : title;
+  }
+  return prettifyFilename(filePath);
+}
+
+function isHtmlFile(name) {
+  return /\.html?$/i.test(String(name || ""));
+}
+
+function scanDirectoryHtmlFiles(dirPath) {
+  const entries = fs
+    .readdirSync(dirPath, { withFileTypes: true })
+    .filter((d) => d.isFile() && isHtmlFile(d.name) && !d.name.startsWith("."))
+    .map((d) => d.name)
+    .sort((a, b) => {
+      const rank = (n) => {
+        const lower = n.toLowerCase();
+        if (lower === "index.html") return 0;
+        if (lower === "showcase.html") return 1;
+        return 2;
+      };
+      const ra = rank(a);
+      const rb = rank(b);
+      if (ra !== rb) return ra - rb;
+      return a.localeCompare(b);
+    });
+  return entries.map((name) => path.join(dirPath, name));
 }
 
 export function resolveSafePath(rootDir, rawSubpath) {
@@ -67,6 +116,7 @@ export function resolveSafePath(rootDir, rawSubpath) {
   }
   if (decoded.includes("\0")) return null;
   const cleaned = decoded.replace(/^\/+/, "");
+  if (!fs.existsSync(rootDir)) return null;
   const realRoot = fs.realpathSync(rootDir);
   const candidate = path.resolve(realRoot, cleaned);
   if (candidate !== realRoot && !candidate.startsWith(realRoot + path.sep)) {
@@ -191,8 +241,55 @@ function injectPngPathsIntoMarkdown(markdown, savedPngs) {
   return lines.join("\n").trimEnd() + "\n";
 }
 
+function normalizeInitialEntries(artifactPath, artifactPaths) {
+  const rawList = [];
+  if (Array.isArray(artifactPaths) && artifactPaths.length) {
+    rawList.push(...artifactPaths);
+  } else if (artifactPath) {
+    rawList.push(artifactPath);
+  }
+  if (!rawList.length) {
+    throw new Error("artifactPath or artifactPaths is required");
+  }
+
+  let watchedWorkspaceDir = null;
+  const resolvedItems = [];
+
+  for (const entry of rawList) {
+    const isObj = entry && typeof entry === "object";
+    const rawPath = isObj ? entry.path || entry.filePath : entry;
+    if (!rawPath) continue;
+    const abs = path.resolve(String(rawPath));
+    if (!fs.existsSync(abs)) {
+      throw new Error(`Artifact path not found: ${abs}`);
+    }
+    const stat = fs.statSync(abs);
+    if (stat.isDirectory()) {
+      watchedWorkspaceDir = watchedWorkspaceDir || abs;
+      const htmlFiles = scanDirectoryHtmlFiles(abs);
+      if (!htmlFiles.length) {
+        throw new Error(`No .html review artifacts found in directory: ${abs}`);
+      }
+      htmlFiles.forEach((f) => resolvedItems.push({ filePath: f, id: null, label: null }));
+    } else if (stat.isFile()) {
+      resolvedItems.push({
+        filePath: abs,
+        id: isObj && entry.id ? String(entry.id) : null,
+        label: isObj && entry.label ? String(entry.label) : null,
+      });
+    }
+  }
+
+  if (!resolvedItems.length) {
+    throw new Error("No valid HTML artifact files provided");
+  }
+
+  return { resolvedItems, watchedWorkspaceDir };
+}
+
 export async function startBridge({
-  artifactPath,
+  artifactPath = null,
+  artifactPaths = null,
   mediaRoot = null,
   stateDir = null,
   host = "127.0.0.1",
@@ -201,16 +298,15 @@ export async function startBridge({
   defaultFps = 24,
   tags = null,
 } = {}) {
-  if (!artifactPath) throw new Error("artifactPath is required");
-  const resolvedArtifact = path.resolve(artifactPath);
-  if (!fs.existsSync(resolvedArtifact)) {
-    throw new Error(`Artifact file not found: ${resolvedArtifact}`);
-  }
-  const artifactDir = path.dirname(resolvedArtifact);
-  const resolvedMediaRoot = path.resolve(mediaRoot || artifactDir);
+  const { resolvedItems, watchedWorkspaceDir } = normalizeInitialEntries(artifactPath, artifactPaths);
+
+  const primaryArtifact = resolvedItems[0].filePath;
+  const primaryDir = watchedWorkspaceDir || path.dirname(primaryArtifact);
+  const resolvedMediaRoot = path.resolve(mediaRoot || primaryDir);
   const resolvedStateDir = path.resolve(stateDir || path.join(resolvedMediaRoot, ".review-canvas"));
   const sessionsDir = path.join(resolvedStateDir, "sessions");
   const exportsDir = path.join(resolvedStateDir, "exports");
+  const managedTabsDir = path.join(resolvedStateDir, "tabs");
   const inboxPath = path.join(resolvedStateDir, "inbox.jsonl");
 
   fs.mkdirSync(sessionsDir, { recursive: true });
@@ -224,17 +320,67 @@ export async function startBridge({
   const inbox = [];
   let seq = 0;
   let lastConsumedSeq = 0;
-  let lastHash = "";
 
-  const readArtifactHtml = () => fs.readFileSync(resolvedArtifact, "utf8");
+  const tabs = [];
+  let defaultTabId = null;
 
-  const getArtifactState = () => {
-    const raw = readArtifactHtml();
-    const hash = sha256(raw);
-    return { raw, hash };
+  const makeUniqueTabId = (desired) => {
+    const base = sanitizeSlug(desired, "tab");
+    const used = new Set(tabs.map((t) => t.id));
+    if (!used.has(base)) return base;
+    let i = 2;
+    while (used.has(`${base}-${i}`)) i++;
+    return `${base}-${i}`;
   };
 
-  lastHash = getArtifactState().hash;
+  const makeRelPath = (filePath) => {
+    const rel = path.relative(resolvedMediaRoot, filePath);
+    return !rel.startsWith("..") ? rel : path.basename(filePath);
+  };
+
+  const registerTabRecord = ({ filePath, id = null, label = null }) => {
+    const abs = path.resolve(filePath);
+    const raw = fs.readFileSync(abs, "utf8");
+    const hash = sha256(raw);
+    const title = extractTitleQuick(raw) || prettifyFilename(abs);
+    const tabId = makeUniqueTabId(id || path.basename(abs, path.extname(abs)));
+    const record = {
+      id: tabId,
+      label: deriveTabLabel(abs, raw, label),
+      customLabel: Boolean(label && String(label).trim()),
+      title,
+      filePath: abs,
+      file: makeRelPath(abs),
+      hash,
+      updatedAt: new Date().toISOString(),
+    };
+    tabs.push(record);
+    if (!defaultTabId) defaultTabId = record.id;
+    return record;
+  };
+
+  resolvedItems.forEach((item) => registerTabRecord(item));
+
+  const isMultiTab = () => tabs.length > 1 || Boolean(watchedWorkspaceDir);
+
+  const getTabReviewId = (tab) =>
+    isMultiTab() ? `${sid}::${tab.id}` : `${sid}::${path.basename(tab.filePath)}`;
+
+  const getPublicTabs = () =>
+    tabs.map((t) => ({
+      id: t.id,
+      label: t.label,
+      title: t.title,
+      file: t.file,
+      hash: t.hash,
+      updatedAt: t.updatedAt,
+      reviewId: getTabReviewId(t),
+    }));
+
+  const findTab = (id) => {
+    if (!id) return tabs.find((t) => t.id === defaultTabId) || tabs[0];
+    return tabs.find((t) => t.id === id) || null;
+  };
 
   const broadcastSse = (event, dataObj) => {
     const payload = `event: ${event}\ndata: ${JSON.stringify(dataObj)}\n\n`;
@@ -247,35 +393,94 @@ export async function startBridge({
     }
   };
 
+  const dirWatchers = new Map();
   let watchTimer = null;
-  const triggerArtifactCheck = () => {
-    clearTimeout(watchTimer);
-    watchTimer = setTimeout(() => {
+
+  const syncWatchedDirectory = () => {
+    if (!watchedWorkspaceDir || !fs.existsSync(watchedWorkspaceDir)) return false;
+    const diskFiles = scanDirectoryHtmlFiles(watchedWorkspaceDir);
+    const diskSet = new Set(diskFiles);
+    let listChanged = false;
+
+    // Remove deleted directory-owned files (keep at least 1 tab)
+    for (let i = tabs.length - 1; i >= 0; i--) {
+      const t = tabs[i];
+      if (path.dirname(t.filePath) === watchedWorkspaceDir && !diskSet.has(t.filePath) && tabs.length > 1) {
+        tabs.splice(i, 1);
+        listChanged = true;
+      }
+    }
+
+    // Add newly discovered HTML files
+    const existingFiles = new Set(tabs.map((t) => t.filePath));
+    for (const f of diskFiles) {
+      if (!existingFiles.has(f)) {
+        registerTabRecord({ filePath: f });
+        listChanged = true;
+      }
+    }
+
+    if (!tabs.some((t) => t.id === defaultTabId) && tabs.length) {
+      defaultTabId = tabs[0].id;
+    }
+    return listChanged;
+  };
+
+  const checkArtifactsNow = () => {
+    const listChanged = syncWatchedDirectory();
+    if (listChanged) {
+      broadcastSse("tabs", {
+        type: "tabs",
+        activeTab: defaultTabId,
+        multiTab: isMultiTab(),
+        tabs: getPublicTabs(),
+      });
+    }
+
+    for (const tab of tabs) {
       try {
-        if (!fs.existsSync(resolvedArtifact)) return;
-        const { raw, hash } = getArtifactState();
-        if (hash === lastHash) return;
-        lastHash = hash;
+        if (!fs.existsSync(tab.filePath)) continue;
+        const raw = fs.readFileSync(tab.filePath, "utf8");
+        const hash = sha256(raw);
+        if (hash === tab.hash) continue;
+        tab.hash = hash;
+        tab.updatedAt = new Date().toISOString();
         const extracted = extractContentPayload(raw);
+        tab.title = extracted.title || prettifyFilename(tab.filePath);
+        if (!tab.customLabel) {
+          tab.label = deriveTabLabel(tab.filePath, raw, null);
+        }
         broadcastSse("update", {
           type: "update",
+          tabId: tab.id,
+          label: tab.label,
           hash,
           title: extracted.title,
           styles: extracted.styles,
           bodyHtml: extracted.bodyHtml,
         });
       } catch (_) {}
-    }, 60);
+    }
   };
 
-  const watchers = [];
-  try {
-    const artifactBase = path.basename(resolvedArtifact);
-    const dirWatcher = fs.watch(artifactDir, (_, filename) => {
-      if (!filename || filename === artifactBase) triggerArtifactCheck();
-    });
-    watchers.push(dirWatcher);
-  } catch (_) {}
+  const triggerArtifactCheck = () => {
+    clearTimeout(watchTimer);
+    watchTimer = setTimeout(checkArtifactsNow, 60);
+  };
+
+  const ensureWatchingDir = (dirPath) => {
+    const absDir = path.resolve(dirPath);
+    if (dirWatchers.has(absDir)) return;
+    try {
+      const watcher = fs.watch(absDir, () => {
+        triggerArtifactCheck();
+      });
+      dirWatchers.set(absDir, watcher);
+    } catch (_) {}
+  };
+
+  if (watchedWorkspaceDir) ensureWatchingDir(watchedWorkspaceDir);
+  tabs.forEach((t) => ensureWatchingDir(path.dirname(t.filePath)));
 
   const heartbeat = setInterval(() => {
     for (const res of sseClients) {
@@ -299,6 +504,90 @@ export async function startBridge({
     }
   };
 
+  const addOrUpdateTab = ({ filePath = null, html = null, id = null, label = null, select = false } = {}) => {
+    let resolvedPath = filePath ? path.resolve(String(filePath)) : null;
+
+    if (!resolvedPath && typeof html === "string") {
+      fs.mkdirSync(managedTabsDir, { recursive: true });
+      const slug = sanitizeSlug(id || label || extractTitleQuick(html) || `tab-${tabs.length + 1}`, "tab");
+      resolvedPath = path.join(managedTabsDir, `${slug}.html`);
+      fs.writeFileSync(resolvedPath, html, "utf8");
+    } else if (resolvedPath && typeof html === "string") {
+      fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
+      fs.writeFileSync(resolvedPath, html, "utf8");
+    }
+
+    if (!resolvedPath || !fs.existsSync(resolvedPath)) {
+      throw new Error(`Tab artifact file not found: ${resolvedPath || "(empty)"}`);
+    }
+
+    const existing = tabs.find((t) => (id && t.id === id) || t.filePath === resolvedPath);
+    if (existing) {
+      const raw = fs.readFileSync(resolvedPath, "utf8");
+      const hash = sha256(raw);
+      existing.filePath = resolvedPath;
+      existing.file = makeRelPath(resolvedPath);
+      existing.hash = hash;
+      existing.updatedAt = new Date().toISOString();
+      const extracted = extractContentPayload(raw);
+      existing.title = extracted.title || prettifyFilename(resolvedPath);
+      if (label && String(label).trim()) {
+        existing.label = String(label).trim().slice(0, 48);
+        existing.customLabel = true;
+      } else if (!existing.customLabel) {
+        existing.label = deriveTabLabel(resolvedPath, raw, null);
+      }
+      if (select) defaultTabId = existing.id;
+      ensureWatchingDir(path.dirname(resolvedPath));
+      broadcastSse("tabs", {
+        type: "tabs",
+        activeTab: defaultTabId,
+        selectTab: select ? existing.id : null,
+        multiTab: isMultiTab(),
+        tabs: getPublicTabs(),
+      });
+      broadcastSse("update", {
+        type: "update",
+        tabId: existing.id,
+        label: existing.label,
+        hash,
+        title: extracted.title,
+        styles: extracted.styles,
+        bodyHtml: extracted.bodyHtml,
+      });
+      return existing;
+    }
+
+    const created = registerTabRecord({ filePath: resolvedPath, id, label });
+    if (select) defaultTabId = created.id;
+    ensureWatchingDir(path.dirname(resolvedPath));
+    broadcastSse("tabs", {
+      type: "tabs",
+      activeTab: defaultTabId,
+      selectTab: select ? created.id : null,
+      multiTab: isMultiTab(),
+      tabs: getPublicTabs(),
+    });
+    return created;
+  };
+
+  const removeTab = (tabId) => {
+    const idx = tabs.findIndex((t) => t.id === tabId);
+    if (idx === -1) return { ok: false, status: 404, error: `Tab not found: ${tabId}` };
+    if (tabs.length <= 1) {
+      return { ok: false, status: 400, error: "Cannot remove the last remaining tab" };
+    }
+    tabs.splice(idx, 1);
+    if (defaultTabId === tabId) defaultTabId = tabs[0].id;
+    broadcastSse("tabs", {
+      type: "tabs",
+      activeTab: defaultTabId,
+      multiTab: isMultiTab(),
+      tabs: getPublicTabs(),
+    });
+    return { ok: true, tabs: getPublicTabs(), activeTab: defaultTabId };
+  };
+
   const server = http.createServer(async (req, res) => {
     try {
       const reqUrl = new URL(req.url || "/", `http://${req.headers.host || `${host}:${port}`}`);
@@ -306,17 +595,106 @@ export async function startBridge({
 
       if (pathname === "/api/health" && req.method === "GET") {
         const addr = server.address();
+        const active = findTab(defaultTabId);
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
         res.end(
           JSON.stringify({
             ok: true,
             sessionId: sid,
             port: addr && typeof addr === "object" ? addr.port : port,
-            artifactPath: resolvedArtifact,
+            artifactPath: active ? active.filePath : primaryArtifact,
+            artifactPaths: tabs.map((t) => t.filePath),
+            activeTab: defaultTabId,
+            multiTab: isMultiTab(),
+            tabs: getPublicTabs(),
             mediaRoot: resolvedMediaRoot,
             stateDir: resolvedStateDir,
             clients: sseClients.size,
             inboxCount: inbox.length,
+          })
+        );
+        return;
+      }
+
+      if (pathname === "/api/tabs" && req.method === "GET") {
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            activeTab: defaultTabId,
+            multiTab: isMultiTab(),
+            tabs: getPublicTabs(),
+          })
+        );
+        return;
+      }
+
+      if (pathname === "/api/tabs" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        try {
+          const tab = addOrUpdateTab({
+            filePath: body.path || body.filePath || null,
+            html: typeof body.html === "string" ? body.html : null,
+            id: body.id || null,
+            label: body.label || null,
+            select: Boolean(body.select),
+          });
+          res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(
+            JSON.stringify({
+              ok: true,
+              tab: getPublicTabs().find((t) => t.id === tab.id),
+              activeTab: defaultTabId,
+              multiTab: isMultiTab(),
+              tabs: getPublicTabs(),
+            })
+          );
+        } catch (err) {
+          res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ ok: false, error: err.message }));
+        }
+        return;
+      }
+
+      if (pathname.startsWith("/api/tabs/") && (req.method === "GET" || req.method === "DELETE")) {
+        const rawId = pathname.slice("/api/tabs/".length);
+        let tabId = rawId;
+        try {
+          tabId = decodeURIComponent(rawId);
+        } catch (_) {}
+
+        if (req.method === "DELETE") {
+          const result = removeTab(tabId);
+          res.writeHead(result.ok ? 200 : result.status, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify(result));
+          return;
+        }
+
+        const tab = findTab(tabId);
+        if (!tab || !fs.existsSync(tab.filePath)) {
+          res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ ok: false, error: `Tab not found: ${tabId}` }));
+          return;
+        }
+        const raw = fs.readFileSync(tab.filePath, "utf8");
+        const hash = sha256(raw);
+        tab.hash = hash;
+        const extracted = extractContentPayload(raw);
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            tab: {
+              id: tab.id,
+              label: tab.label,
+              title: extracted.title || tab.title,
+              file: tab.file,
+              hash,
+              updatedAt: tab.updatedAt,
+              reviewId: getTabReviewId(tab),
+              styles: extracted.styles,
+              bodyHtml: extracted.bodyHtml,
+            },
           })
         );
         return;
@@ -330,12 +708,21 @@ export async function startBridge({
       }
 
       if ((pathname === "/events" || pathname === "/api/events") && req.method === "GET") {
+        const active = findTab(defaultTabId);
         res.writeHead(200, {
           "Content-Type": "text/event-stream; charset=utf-8",
           "Cache-Control": "no-cache, no-transform",
           Connection: "keep-alive",
         });
-        res.write(`event: ready\ndata: ${JSON.stringify({ sessionId: sid, hash: lastHash })}\n\n`);
+        res.write(
+          `event: ready\ndata: ${JSON.stringify({
+            sessionId: sid,
+            hash: active ? active.hash : "",
+            activeTab: defaultTabId,
+            multiTab: isMultiTab(),
+            tabs: getPublicTabs(),
+          })}\n\n`
+        );
         sseClients.add(res);
         req.on("close", () => sseClients.delete(res));
         return;
@@ -375,6 +762,8 @@ export async function startBridge({
           receivedAt: new Date().toISOString(),
           mode: body.mode || "batch",
           title: body.title || "",
+          tabId: body.tabId || null,
+          tabLabel: body.tabLabel || null,
           markdown: enrichedMarkdown,
           verdicts: body.verdicts || {},
           tableDiffs: body.tableDiffs || [],
@@ -439,12 +828,20 @@ export async function startBridge({
       }
 
       if ((pathname === "/" || pathname === "/index.html") && (req.method === "GET" || req.method === "HEAD")) {
-        const raw = readArtifactHtml();
+        const reqTabId = reqUrl.searchParams.get("tab");
+        const tab = (reqTabId && findTab(reqTabId)) || findTab(defaultTabId) || tabs[0];
+        const raw = fs.readFileSync(tab.filePath, "utf8");
         const injected = injectAnnotator(raw, {
-          reviewId: `${sid}::${path.basename(resolvedArtifact)}`,
+          reviewId: getTabReviewId(tab),
           defaultFps,
           tags,
-          bridge: { url: "", sessionId: sid },
+          bridge: {
+            url: "",
+            sessionId: sid,
+            activeTab: tab.id,
+            multiTab: isMultiTab(),
+            tabs: getPublicTabs(),
+          },
         });
         res.writeHead(200, {
           "Content-Type": "text/html; charset=utf-8",
@@ -470,12 +867,17 @@ export async function startBridge({
         return;
       }
 
-      // Fallback: serve safe relative files referenced alongside the artifact or inside mediaRoot
+      // Fallback: serve safe relative files referenced alongside any registered tab or inside mediaRoot
       if (req.method === "GET" || req.method === "HEAD") {
         const sub = pathname.replace(/^\/+/, "");
-        const found =
-          resolveSafePath(artifactDir, sub) ||
-          (artifactDir !== resolvedMediaRoot ? resolveSafePath(resolvedMediaRoot, sub) : null);
+        const candidateRoots = Array.from(
+          new Set([...tabs.map((t) => path.dirname(t.filePath)), resolvedMediaRoot])
+        );
+        let found = null;
+        for (const root of candidateRoots) {
+          found = resolveSafePath(root, sub);
+          if (found) break;
+        }
         if (found) {
           serveFileWithRange(req, res, found.filePath, found.stat);
           return;
@@ -510,7 +912,9 @@ export async function startBridge({
     port: actualPort,
     url,
     pid: process.pid,
-    artifactPath: resolvedArtifact,
+    artifactPath: primaryArtifact,
+    artifactPaths: tabs.map((t) => t.filePath),
+    tabs: getPublicTabs(),
     mediaRoot: resolvedMediaRoot,
     stateDir: resolvedStateDir,
     startedAt: new Date().toISOString(),
@@ -523,11 +927,12 @@ export async function startBridge({
     closed = true;
     clearInterval(heartbeat);
     clearTimeout(watchTimer);
-    watchers.forEach((w) => {
+    for (const w of dirWatchers.values()) {
       try {
         w.close();
       } catch (_) {}
-    });
+    }
+    dirWatchers.clear();
     for (const res of sseClients) {
       try {
         res.end();
@@ -550,11 +955,15 @@ export async function startBridge({
     host,
     port: actualPort,
     url,
-    artifactPath: resolvedArtifact,
+    artifactPath: primaryArtifact,
+    artifactPaths: tabs.map((t) => t.filePath),
     mediaRoot: resolvedMediaRoot,
     stateDir: resolvedStateDir,
     inboxPath,
     exportsDir,
+    getTabs: getPublicTabs,
+    addTab: addOrUpdateTab,
+    removeTab,
     close,
   };
 }

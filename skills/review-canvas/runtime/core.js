@@ -464,6 +464,7 @@
     title,
     mode = "batch",
     sessionId = "local",
+    tab = null,
     state = { verdicts: {}, verdictLabels: {}, comments: [] },
     commentsOverride = null,
     verdictsOverride = null,
@@ -487,9 +488,10 @@
       verified: "Verified",
     };
 
+    const tabMeta = tab && tab.id ? ` · Tab: ${tab.label || tab.id} (\`${tab.id}\`)` : "";
     const lines = [
       `# Live Review Feedback: ${docTitle}`,
-      `Mode: ${mode} · Session: ${sessionId}`,
+      `Mode: ${mode} · Session: ${sessionId}${tabMeta}`,
       "",
     ];
 
@@ -545,6 +547,8 @@
       title: docTitle,
       mode,
       sessionId,
+      tabId: tab && tab.id ? tab.id : null,
+      tabLabel: tab && (tab.label || tab.id) ? tab.label || tab.id : null,
       exportedAt: new Date().toISOString(),
       verdicts,
       tableDiffs: activeTableDiffs,

@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>API Contract &amp; Migration</title>
+<style>
+  :root {
+    --page-bg: var(--background, var(--rc-fb-bg, #faf8f5));
+    --page-fg: var(--foreground, var(--rc-fb-fg, #1c1917));
+    --page-card: var(--card, var(--rc-fb-card, #ffffff));
+    --page-muted: var(--muted, var(--rc-fb-muted, #f1ede6));
+    --page-muted-fg: var(--muted-foreground, var(--rc-fb-muted-fg, #5c564e));
+    --page-border: var(--border, var(--rc-fb-border, #e3dcd2));
+    --page-primary: var(--primary, var(--rc-fb-primary, #b84a27));
+    --page-radius: var(--radius, 13px);
+    --page-font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+    --page-mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, monospace);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--page-bg);
+    color: var(--page-fg);
+    font-family: var(--page-font);
+    line-height: 1.6;
+  }
+  .rc-topbar {
+    background: var(--page-card);
+    border-bottom: 1px solid var(--page-border);
+    padding: 20px 24px;
+  }
+  .rc-topbar-inner {
+    max-width: 1020px;
+    margin: 0 auto;
+  }
+  .rc-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    font: 700 10.5px/1 var(--page-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--page-primary);
+    background: color-mix(in srgb, var(--page-primary) 10%, var(--page-card));
+    border: 1px solid color-mix(in srgb, var(--page-primary) 24%, var(--page-border));
+    padding: 4px 9px;
+    border-radius: 999px;
+    margin-bottom: 8px;
+  }
+  .rc-topbar h1 { margin: 0; font-size: clamp(20px, 2.4vw, 24px); letter-spacing: -0.025em; }
+  .rc-topbar p { margin: 6px 0 0; font-size: 13.5px; color: var(--page-muted-fg); }
+  main {
+    max-width: 1020px;
+    margin: 24px auto;
+    padding: 0 20px 104px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .card {
+    background: var(--page-card);
+    border: 1px solid var(--page-border);
+    border-radius: var(--page-radius);
+    padding: 22px 24px;
+  }
+  .card-head h2 { margin: 0; font-size: 17px; }
+  .card-head p { margin: 4px 0 0; font-size: 13px; color: var(--page-muted-fg); }
+  .card-body { margin-top: 14px; }
+  pre {
+    margin: 12px 0 0;
+    padding: 14px 16px;
+    border-radius: 10px;
+    background: var(--page-muted);
+    border: 1px solid var(--page-border);
+    overflow-x: auto;
+    font: 12.5px/1.55 var(--page-mono);
+  }
+</style>
+</head>
+<body>
+  <header class="rc-topbar">
+    <div class="rc-topbar-inner">
+      <div class="rc-eyebrow">Companion Workspace Tab</div>
+      <h1>Billing API v2 — Endpoint Contract &amp; Rollback Matrix</h1>
+      <p>Switch seamlessly between tabs in Live Studio. Each tab preserves independent pins, verdicts, and table diffs.</p>
+    </div>
+  </header>
+
+  <main>
+    <section class="card" id="webhook-schema" data-review-item="webhook-schema" data-review-label="Webhook Schema v2">
+      <div class="card-head">
+        <h2>Idempotent Billing Webhook Payload</h2>
+        <p>Highlight any field to leave a schema review comment, or approve/reject this section.</p>
+      </div>
+      <div class="card-body">
+        <pre><code>{
+  "eventId": "evt_01JFK8W9...",
+  "type": "subscription.upgraded",
+  "idempotencyKey": "idem_tenant_42_v2",
+  "proration": { "mode": "zero_downtime", "creditCents": 1450 },
+  "quota": { "requestsPerMin": 120, "burst": 180 }
+}</code></pre>
+      </div>
+    </section>
+
+    <section class="card" id="migration-flags" data-review-item="migration-flags" data-review-label="Feature Flag Rollout">
+      <div class="card-head">
+        <h2>Stage Rollout Flags</h2>
+        <p>Edit target percentages inline before sending feedback back to the agent.</p>
+      </div>
+      <div class="card-body">
+        <table data-review-table="rollout-flags" data-review-label="Rollout Flags" data-editable="true">
+          <thead>
+            <tr>
+              <th data-col="flag" data-type="text">Flag</th>
+              <th data-col="canary_pct" data-type="number">Canary %</th>
+              <th data-col="owner" data-type="text">Owner</th>
+              <th data-col="status" data-type="select" data-options="off,canary,ga">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr data-row-id="quota-v2">
+              <td>billing.quota_v2</td>
+              <td>5</td>
+              <td>platform-api</td>
+              <td>canary</td>
+            </tr>
+            <tr data-row-id="webhook-hmac">
+              <td>webhooks.strict_hmac</td>
+              <td>100</td>
+              <td>security</td>
+              <td>ga</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

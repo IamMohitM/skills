@@ -1,26 +1,42 @@
 {
   "name": "review-canvas",
-  "version": "0.1.0",
-  "description": "Zero-dependency live interactive review canvas and Agent Skill for documents, media, test suites, and editable tables.",
+  "version": "0.2.0",
+  "description": "Zero-dependency live interactive review canvas, MCP server, and Agent Skill for documents, media, test suites, and editable tables.",
   "type": "module",
   "license": "MIT",
   "engines": {
     "node": ">=18.0.0"
   },
   "bin": {
-    "review-canvas": "./bin/review-canvas.mjs"
+    "review-canvas": "./bin/review-canvas.mjs",
+    "review-canvas-mcp": "./bin/review-canvas-mcp.mjs"
   },
   "exports": {
     ".": "./server/bridge.mjs",
-    "./inject": "./server/inject.mjs"
+    "./inject": "./server/inject.mjs",
+    "./mcp": "./server/mcp.mjs"
   },
+  "files": [
+    "bin/",
+    "server/",
+    "runtime/",
+    "dist/",
+    "scripts/",
+    "examples/",
+    "!examples/.review-canvas/**",
+    "SKILL.md",
+    "README.md"
+  ],
   "scripts": {
     "bundle": "node scripts/bundle.mjs",
     "test": "node --test tests/*.test.mjs",
-    "showcase": "node bin/review-canvas.mjs serve examples/showcase.html --media-root examples"
+    "showcase": "node bin/review-canvas.mjs serve examples/showcase.html --media-root examples",
+    "showcase:multi": "node bin/review-canvas.mjs serve examples/showcase.html examples/api-contract.html --media-root examples",
+    "mcp": "node bin/review-canvas.mjs mcp"
   },
   "keywords": [
     "agent-skill",
+    "mcp",
     "review",
     "annotation",
     "canvas",
