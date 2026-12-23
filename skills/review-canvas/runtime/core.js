@@ -560,7 +560,68 @@
   const buildMarkdown = (state, opts = {}) =>
     buildFeedbackPayload({ ...opts, state }).markdown;
 
+
+  /* Security Sanitizers (defense-in-depth for live SSE / tab updates & bridge URLs) */
+  const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+  const sanitizeBridgeUrl = (rawUrl, currentOrigin = "") => {
+    const trimmed = String(rawUrl == null ? "" : rawUrl).trim();
+    if (!trimmed) return "";
+    try {
+      const base = currentOrigin && /^https?:\/\//i.test(currentOrigin) ? currentOrigin : "http://127.0.0.1";
+      const parsed = new URL(trimmed, base);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+      const isSameOrigin = currentOrigin && parsed.origin === currentOrigin;
+      const isLoopback = LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+      if (!isSameOrigin && !isLoopback) return "";
+      return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+    } catch (_) {
+      return "";
+    }
+  };
+
+  const sanitizeCss = (cssText) => {
+    let out = String(cssText == null ? "" : cssText);
+    out = out.replace(/<\/style/gi, "");
+    out = out.replace(/@import\b[^;{}]*(?:;|$)/gi, "");
+    out = out.replace(/expression\s*\(/gi, "/* blocked */(");
+    out = out.replace(/(?:behavior|-moz-binding)\s*:[^;{}]*(?:;|$)/gi, "");
+    out = out.replace(
+      /url\(\s*"[^"]*(?:javascript:|vbscript:|data\s*:\s*(?:text\/html|image\/svg\+xml))[^"]*"\s*\)/gi,
+      "none"
+    );
+    out = out.replace(
+      /url\(\s*'[^']*(?:javascript:|vbscript:|data\s*:\s*(?:text\/html|image\/svg\+xml))[^']*'\s*\)/gi,
+      "none"
+    );
+    out = out.replace(
+      /url\(\s*(?:javascript:|vbscript:|data\s*:\s*(?:text\/html|image\/svg\+xml))[^)]*\)/gi,
+      "none"
+    );
+    return out;
+  };
+
+  const sanitizeUrlAttr = (rawValue) => {
+    const val = String(rawValue == null ? "" : rawValue).trim();
+    if (!val) return "";
+    // Normalize away ASCII control characters and whitespace when checking scheme
+    const compact = val.replace(/[\u0000-\u0020]+/g, "").toLowerCase();
+    if (compact.startsWith("javascript:") || compact.startsWith("vbscript:")) {
+      return null;
+    }
+    if (compact.startsWith("data:")) {
+      if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[a-z0-9+/=]+$/i.test(compact)) {
+        return val;
+      }
+      return null;
+    }
+    return val;
+  };
+
   root.__ReviewAnnotatorCore = {
+    sanitizeBridgeUrl,
+    sanitizeCss,
+    sanitizeUrlAttr,
     DEFAULT_VERDICTS,
     TEST_VERDICTS,
     clipText,

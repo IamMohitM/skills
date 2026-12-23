@@ -97,11 +97,7 @@ node bin/review-canvas.mjs build spec.json --out review.html
 
 ## Using as an Agent Skill
 
-Install from [`IamMohitM/skills`](https://github.com/IamMohitM/skills) or point your agent's skills directory at `skills/review-canvas` (which contains [`SKILL.md`](SKILL.md)):
-
-```bash
-npx skills add IamMohitM/skills --skill review-canvas
-```
+Point your agent's skills directory at this skill folder (which contains [`SKILL.md`](SKILL.md)):
 
 - **T3 Code**: copy or symlink into your T3 skills folder; use `preview_open` for Live Studio or `html_render` for inline mode.
 - **Claude Code / Codex**: symlink into `.claude/skills/review-canvas` or `.agents/skills/review-canvas` (or register `review-canvas mcp` as an MCP server).

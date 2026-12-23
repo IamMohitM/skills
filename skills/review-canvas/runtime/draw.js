@@ -183,7 +183,7 @@
 
   const renderShapeOverlays = (comments, layer) => {
     if (!layer) return;
-    layer.innerHTML = "";
+    layer.replaceChildren();
     (comments || []).forEach((c) => {
       const t = c.target;
       if (!t || !t.selector || !Array.isArray(t.shapes) || !t.shapes.length) return;

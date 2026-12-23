@@ -846,6 +846,8 @@ export async function startBridge({
         res.writeHead(200, {
           "Content-Type": "text/html; charset=utf-8",
           "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+          "Referrer-Policy": "no-referrer",
         });
         if (req.method === "HEAD") {
           res.end();

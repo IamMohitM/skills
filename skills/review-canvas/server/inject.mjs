@@ -85,10 +85,16 @@ export function extractContentPayload(htmlDoc) {
   }
 
   const bodyMatch = cleaned.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
-  const bodyHtml = bodyMatch ? bodyMatch[1].trim() : cleaned;
+  const rawBody = bodyMatch ? bodyMatch[1].trim() : cleaned;
+  // Defense-in-depth: strip executable script blocks from hot-swapped body fragments
+  const bodyHtml = rawBody.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+  const safeStyles = styleParts
+    .join("\n")
+    .replace(/@import\b[^;{}]*(?:;|$)/gi, "")
+    .replace(/expression\s*\(/gi, "/* blocked */(");
   return {
     title,
-    styles: styleParts.join("\n"),
+    styles: safeStyles,
     bodyHtml,
   };
 }

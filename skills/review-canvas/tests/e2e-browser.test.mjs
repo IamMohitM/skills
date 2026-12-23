@@ -224,17 +224,37 @@ test(
     );
     assert.equal(tab1BadgeStillVisible, true, "Tab 1 pending count badge should stay visible while viewing Tab 2");
 
-    // Edit Tab 1 on disk while viewing Tab 2 → SSE should mark Tab 1 with updated dot
+    // Edit Tab 1 on disk while viewing Tab 2 (also inject an XSS probe to verify DOMParser sanitization)
     const updatedShowcase = fs
       .readFileSync(showcaseFile, "utf8")
-      .replace("Rollout Strategy &amp; Quota Enforcement", "Rollout Strategy v2 (Agent Updated)");
+      .replace(
+        "Rollout Strategy &amp; Quota Enforcement",
+        'Rollout Strategy v2 (Agent Updated)<img id="xss-probe-img" src="/media/nonexistent.png" onerror="window.__RC_XSS=1"><a id="xss-probe-link" href="javascript:window.__RC_XSS=2">link</a><iframe id="xss-probe-frame" src="about:blank"></iframe><script>window.__RC_XSS=3</script>'
+      );
     fs.writeFileSync(showcaseFile, updatedShowcase, "utf8");
 
     await chrome.waitFor(`Boolean(document.querySelector('.ra-tab[data-tab-id="showcase"] .ra-tab-updated-dot'))`);
 
-    // Switch back to Tab 1 → updated content loads & verdict state persists
+    // Switch back to Tab 1 → updated content loads, XSS vectors are stripped, & verdict state persists
     await chrome.evaluate(`document.querySelector('.ra-tab[data-tab-id="showcase"]').click()`);
     await chrome.waitFor(`document.body.textContent.includes("Rollout Strategy v2 (Agent Updated)")`);
+
+    const xssCheck = await chrome.evaluate(`(() => {
+      const img = document.getElementById("xss-probe-img");
+      const link = document.getElementById("xss-probe-link");
+      return {
+        xssGlobal: window.__RC_XSS || null,
+        imgHasOnerror: img ? img.hasAttribute("onerror") : false,
+        linkHasHref: link ? link.hasAttribute("href") : false,
+        hasIframe: Boolean(document.getElementById("xss-probe-frame")),
+        hasInlineScriptInContent: Boolean(document.querySelector("#ra-content-root script")),
+      };
+    })()`);
+    assert.equal(xssCheck.xssGlobal, null, "Injected scripts/handlers must never execute");
+    assert.equal(xssCheck.imgHasOnerror, false, "onerror attribute must be stripped");
+    assert.equal(xssCheck.linkHasHref, false, "javascript: href must be stripped");
+    assert.equal(xssCheck.hasIframe, false, "iframe elements must be stripped");
+    assert.equal(xssCheck.hasInlineScriptInContent, false, "script elements must be stripped");
     const verdictPersisted = await chrome.evaluate(
       `document.querySelector('[data-verdict-target="rollout-plan"][data-verdict="approve"]').classList.contains("ra-active")`
     );

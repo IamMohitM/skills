@@ -560,7 +560,68 @@
   const buildMarkdown = (state, opts = {}) =>
     buildFeedbackPayload({ ...opts, state }).markdown;
 
+
+  /* Security Sanitizers (defense-in-depth for live SSE / tab updates & bridge URLs) */
+  const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+  const sanitizeBridgeUrl = (rawUrl, currentOrigin = "") => {
+    const trimmed = String(rawUrl == null ? "" : rawUrl).trim();
+    if (!trimmed) return "";
+    try {
+      const base = currentOrigin && /^https?:\/\//i.test(currentOrigin) ? currentOrigin : "http://127.0.0.1";
+      const parsed = new URL(trimmed, base);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+      const isSameOrigin = currentOrigin && parsed.origin === currentOrigin;
+      const isLoopback = LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+      if (!isSameOrigin && !isLoopback) return "";
+      return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+    } catch (_) {
+      return "";
+    }
+  };
+
+  const sanitizeCss = (cssText) => {
+    let out = String(cssText == null ? "" : cssText);
+    out = out.replace(/<\/style/gi, "");
+    out = out.replace(/@import\b[^;{}]*(?:;|$)/gi, "");
+    out = out.replace(/expression\s*\(/gi, "/* blocked */(");
+    out = out.replace(/(?:behavior|-moz-binding)\s*:[^;{}]*(?:;|$)/gi, "");
+    out = out.replace(
+      /url\(\s*"[^"]*(?:javascript:|vbscript:|data\s*:\s*(?:text\/html|image\/svg\+xml))[^"]*"\s*\)/gi,
+      "none"
+    );
+    out = out.replace(
+      /url\(\s*'[^']*(?:javascript:|vbscript:|data\s*:\s*(?:text\/html|image\/svg\+xml))[^']*'\s*\)/gi,
+      "none"
+    );
+    out = out.replace(
+      /url\(\s*(?:javascript:|vbscript:|data\s*:\s*(?:text\/html|image\/svg\+xml))[^)]*\)/gi,
+      "none"
+    );
+    return out;
+  };
+
+  const sanitizeUrlAttr = (rawValue) => {
+    const val = String(rawValue == null ? "" : rawValue).trim();
+    if (!val) return "";
+    // Normalize away ASCII control characters and whitespace when checking scheme
+    const compact = val.replace(/[\u0000-\u0020]+/g, "").toLowerCase();
+    if (compact.startsWith("javascript:") || compact.startsWith("vbscript:")) {
+      return null;
+    }
+    if (compact.startsWith("data:")) {
+      if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[a-z0-9+/=]+$/i.test(compact)) {
+        return val;
+      }
+      return null;
+    }
+    return val;
+  };
+
   root.__ReviewAnnotatorCore = {
+    sanitizeBridgeUrl,
+    sanitizeCss,
+    sanitizeUrlAttr,
     DEFAULT_VERDICTS,
     TEST_VERDICTS,
     clipText,
@@ -777,7 +838,7 @@
 
   const renderShapeOverlays = (comments, layer) => {
     if (!layer) return;
-    layer.innerHTML = "";
+    layer.replaceChildren();
     (comments || []).forEach((c) => {
       const t = c.target;
       if (!t || !t.selector || !Array.isArray(t.shapes) || !t.shapes.length) return;
@@ -1656,7 +1717,7 @@
         const lblAfter = el("span", "ra-compare-label ra-compare-label-after", afterLabel);
 
         wrap.append(base, overlay, divider, handle, lblBefore, lblAfter);
-        host.innerHTML = "";
+        host.replaceChildren();
         host.appendChild(wrap);
         host.dataset.raCompareEnhanced = "1";
 
@@ -2129,7 +2190,7 @@
           }
 
           const q = store.filter.trim().toLowerCase();
-          tbody.innerHTML = "";
+          tbody.replaceChildren();
           list.forEach((row) => {
             const orig = initById.get(row.rowId);
             const tr = el("tr");
@@ -2263,7 +2324,12 @@
   const cfg = window.__REVIEW_ANNOTATOR_CONFIG__ || {};
   const bridge = window.__REVIEW_BRIDGE__ || null;
   const isLive = () => Boolean(bridge && typeof bridge.sessionId === "string");
-  const bridgeBase = bridge && typeof bridge.url === "string" ? bridge.url.replace(/\/$/, "") : "";
+  const bridgeBase =
+    bridge && typeof bridge.url === "string"
+      ? core.sanitizeBridgeUrl
+        ? core.sanitizeBridgeUrl(bridge.url, window.location.origin)
+        : ""
+      : "";
   const sessionId = (bridge && bridge.sessionId) || "local";
 
   let reviewId = cfg.reviewId || location.pathname + "::" + document.title;
@@ -3044,7 +3110,7 @@
   };
 
   const renderPins = () => {
-    pinLayer.innerHTML = "";
+    pinLayer.replaceChildren();
     if (draw) draw.renderShapeOverlays(state.comments, shapeLayer);
     state.comments.forEach((c, idx) => {
       const t = c.target;
@@ -3075,7 +3141,7 @@
   };
 
   const renderDrawer = () => {
-    dBody.innerHTML = "";
+    dBody.replaceChildren();
     const vEntries = Object.entries(state.verdicts || {}).filter(([, v]) => v);
     if (vEntries.length) {
       const box = el("div", "ra-section-box");
@@ -3189,11 +3255,11 @@
 
   const refreshToolbar = () => {
     const compact = window.innerWidth < 720;
-    modeBtn.innerHTML = "";
+    modeBtn.replaceChildren();
     modeBtn.append(svgIcon("pin"), document.createTextNode(commentMode ? (compact ? "Pin: ON" : "Pin: ON (C)") : compact ? "Pin" : "Pin (C)"));
     modeBtn.classList.toggle("ra-btn-on", commentMode && !drawMode);
 
-    drawBtn.innerHTML = "";
+    drawBtn.replaceChildren();
     drawBtn.append(svgIcon("draw"), document.createTextNode(drawMode ? (compact ? "Draw: ON" : "Draw: ON (D)") : compact ? "Draw" : "Draw (D)"));
     drawBtn.classList.toggle("ra-btn-draw", drawMode);
 
@@ -3204,11 +3270,11 @@
       Object.keys(state.verdicts || {}).length +
       tableEditsCount;
 
-    drawerBtn.innerHTML = "";
+    drawerBtn.replaceChildren();
     drawerBtn.append(svgIcon("inbox"), document.createTextNode(compact ? "List" : "Feedback"));
     if (totalCount > 0) drawerBtn.appendChild(el("span", "ra-badge", String(totalCount)));
 
-    primaryBtn.innerHTML = "";
+    primaryBtn.replaceChildren();
     primaryBtn.disabled = sending;
     if (isLive()) {
       const dot = el("span", "ra-live-dot" + (sseConnected ? "" : " ra-disconnected"));
@@ -3241,7 +3307,7 @@
     document.body.classList.toggle("ra-has-tabbar", show);
     if (!show) return;
     tabLiveDot.classList.toggle("ra-disconnected", !sseConnected);
-    tabListEl.innerHTML = "";
+    tabListEl.replaceChildren();
     workspaceTabs.forEach((tab, idx) => {
       const isActive = tab.id === activeTabId;
       const btn = el("button", "ra-tab" + (isActive ? " ra-tab-active" : ""));
@@ -3267,6 +3333,61 @@
     });
   };
 
+  const FORBIDDEN_TAGS = new Set([
+    "script",
+    "iframe",
+    "frame",
+    "frameset",
+    "object",
+    "embed",
+    "applet",
+    "base",
+    "meta",
+    "link",
+    "style",
+    "form",
+    "portal",
+    "noscript",
+    "foreignobject",
+  ]);
+  const URL_ATTRS = new Set(["href", "src", "xlink:href", "action", "formaction", "poster", "data"]);
+
+  const sanitizeNodeTree = (node) => {
+    if (node.nodeType === 1) {
+      const tag = node.localName ? node.localName.toLowerCase() : node.tagName.toLowerCase();
+      if (FORBIDDEN_TAGS.has(tag)) {
+        node.remove();
+        return;
+      }
+      Array.from(node.attributes).forEach((attr) => {
+        const name = attr.name.toLowerCase();
+        if (name.startsWith("on") || name === "srcdoc") {
+          node.removeAttribute(attr.name);
+          return;
+        }
+        if (URL_ATTRS.has(name)) {
+          const safe = core.sanitizeUrlAttr ? core.sanitizeUrlAttr(attr.value) : null;
+          if (safe === null) node.removeAttribute(attr.name);
+          else if (safe !== attr.value) node.setAttribute(attr.name, safe);
+        }
+      });
+    }
+    Array.from(node.childNodes).forEach((child) => sanitizeNodeTree(child));
+  };
+
+  const replaceContentSafe = (htmlText) => {
+    const parser = new DOMParser();
+    const parsed = parser.parseFromString(String(htmlText || ""), "text/html");
+    const frag = document.createDocumentFragment();
+    Array.from(parsed.body.childNodes).forEach((child) => {
+      sanitizeNodeTree(child);
+      if (child.parentNode) {
+        frag.appendChild(document.importNode(child, true));
+      }
+    });
+    contentRoot.replaceChildren(frag);
+  };
+
   const replaceAuthorStyles = (stylesText) => {
     document.querySelectorAll("style[data-rc-author-style]").forEach((s) => s.remove());
     let styleTag = document.querySelector("style[data-rc-hot-style]");
@@ -3280,7 +3401,7 @@
         document.head.appendChild(styleTag);
       }
     }
-    styleTag.textContent = stylesText || "";
+    styleTag.textContent = core.sanitizeCss ? core.sanitizeCss(stylesText || "") : "";
   };
 
   const switchToTab = async (tabId) => {
@@ -3310,7 +3431,7 @@
 
       if (t.title) document.title = t.title;
       replaceAuthorStyles(t.styles || "");
-      contentRoot.innerHTML = t.bodyHtml || "";
+      replaceContentSafe(t.bodyHtml || "");
 
       try {
         const url = new URL(window.location.href);
@@ -3537,7 +3658,7 @@
       replaceAuthorStyles(msg.styles);
     }
     if (typeof msg.bodyHtml === "string") {
-      contentRoot.innerHTML = msg.bodyHtml;
+      replaceContentSafe(msg.bodyHtml);
       if (blocks) blocks.enhanceAll(contentRoot);
       injectVerdictBars();
       refreshAll();

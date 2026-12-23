@@ -148,7 +148,7 @@
         const lblAfter = el("span", "ra-compare-label ra-compare-label-after", afterLabel);
 
         wrap.append(base, overlay, divider, handle, lblBefore, lblAfter);
-        host.innerHTML = "";
+        host.replaceChildren();
         host.appendChild(wrap);
         host.dataset.raCompareEnhanced = "1";
 
@@ -621,7 +621,7 @@
           }
 
           const q = store.filter.trim().toLowerCase();
-          tbody.innerHTML = "";
+          tbody.replaceChildren();
           list.forEach((row) => {
             const orig = initById.get(row.rowId);
             const tr = el("tr");
